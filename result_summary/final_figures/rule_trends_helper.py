@@ -24,6 +24,9 @@ TRENDS = {  # groups in order, and whether all are tested at once rather than th
     "Days after Transplant grouped": (["<30", "30-100", ">100"], True),
 }
 TITLES = {"Days after Transplant grouped": "Days after transplantation"}
+SPLIT_BY = "Clinical score"  # None / Clinical score / Pathological score
+SPLIT_TREND = "Days after Transplant grouped"
+SPLIT_LINES = {"Mild early → Severe late": ("Mild", "Severe"), "Severe early → Mild late": ("Severe", "Mild")}
 
 
 def load():
@@ -42,7 +45,8 @@ def load():
 
 def trend_result(fovs, has_rule, organ, trend, level):
     """`ds.trend_test` on the organ's FOVs, or on its patients: one per patient and group,
-    with the rule when any of their FOVs has it; with the units per group as 'units'."""
+    with the rule when any of their FOVs has it; with the units per group as 'units', and for SPLIT_TREND
+    at FOV level its `split_lines` as 'lines' when SPLIT_BY is set."""
     order, all_groups = TRENDS[trend]
     fovs = fovs[fovs["Organ"].eq(organ)]
     values, groups = has_rule[fovs["FOV"]], fovs.set_index("FOV")[trend]
@@ -51,7 +55,28 @@ def trend_result(fovs, has_rule, organ, trend, level):
         values = ds.aggregate_fovs(values, fovs, "patient", how="max")
         groups = fovs.groupby("patient")[trend].first()
     result = ds.trend_test(values, groups, order, all_groups, MIN_TESTABLE[level], MIN_SHARE)
+    if result and SPLIT_BY and trend == SPLIT_TREND and level == "FOV":
+        result["lines"] = split_lines(fovs, values.loc[result["p"].index], trend, result["found"].columns)
     return result and result | {"units": groups.value_counts()}
+
+
+def shares(values, groups):
+    """Per rule and group, the % of its testable units with the rule; NaN where none is testable."""
+    found, tested = ds.counts_by(values, groups)
+    return 100 * found / tested.where(tested > 0)
+
+
+def split_lines(fovs, values, trend, groups):
+    """Per line of SPLIT_LINES, its first and last stage and a rule x group table: the % of testable FOVs with the rule
+    among its first SPLIT_BY stage in the first of `groups` and its last stage in the last, and among all
+    FOVs of each group in between; no row for a rule not testable at either end."""
+    fovs = fovs.set_index("FOV")
+    by_stage = shares(values, fovs[trend].astype(str) + " " + fovs[SPLIT_BY].astype(str))
+    middle = shares(values, fovs[trend]).reindex(columns=groups[1:-1])
+    ends = [groups[0], groups[-1]]
+    return {label: (first, last, by_stage.reindex(columns=[f"{ends[0]} {first}", f"{ends[1]} {last}"]).set_axis(ends, axis=1)
+                    .dropna().join(middle).reindex(columns=groups))
+            for label, (first, last) in SPLIT_LINES.items()}
 
 
 def all_results(fovs, has_rule):
@@ -102,6 +127,8 @@ def panels_for(results, level, pick, with_fdr, max_rules=None, cells=None):
                  "unit": level, "units": result["units"]}
         if cells is not None:
             block["classes"] = dh.rule_class(chosen, cells)
+        if "lines" in result:
+            block["lines"] = result["lines"]
         panels.setdefault(f"{organ} | {TITLES.get(trend, trend)}", []).append(
             block | ({"fdr": result["fdr"].loc[chosen]} if with_fdr else {}))
     return panels

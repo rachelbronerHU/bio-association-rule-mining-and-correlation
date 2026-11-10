@@ -582,8 +582,8 @@ FIGURE_DIR = "summary_downloads"          # written next to result_summary.tex
 PCA_STAGE_COLORS = {
     "Control_S": "#1F7A4D",     # deep green
     "Control": "#4FB477",       # green
-    "Mild": "#E8890C",          # amber
-    "Severe": "#D03B3B",        # red
+    "Mild": "#D9A400",          # gold
+    "Severe": "#8B1E2D",        # dark red
 }
 PCA_STAGE_ORDER = ["Control_S", "Control", "Mild", "Severe"]
 

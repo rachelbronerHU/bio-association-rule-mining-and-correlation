@@ -491,19 +491,27 @@ def stars(fdr):
     return "***" if fdr <= 0.001 else "**" if fdr <= 0.01 else "*" if fdr <= 0.05 else ""
 
 
-def _count_rows(ax, counts, color, heights=None, rising=None, unit="", ends=False):
+def _count_rows(ax, counts, color, heights=None, rising=None, unit="", ends=False, top=None, below=False,
+                point_colors=None):
     """One line per row across its columns, at `heights` (default `counts`), each point
     labelled with its count and `unit`, only the first and last with `ends`; with `rising` (one bool
-    per row), an up or down arrow at the end."""
+    per row), an up or down arrow at the end. A row's highest point is its `top` (one per row) when
+    given, else its own highest; labels go under the points with `below`; an empty row is skipped.
+    With `point_colors` (one per column), each point and its label take its column's colour."""
     x = np.arange(counts.shape[1])
     heights = counts if heights is None else heights
     for row, (line, height) in enumerate(zip(counts.to_numpy(float), heights.to_numpy(float))):
-        y = row + 0.9 - 0.5 * height / max(np.nanmax(height), 1e-9)
-        shown = ~np.isnan(y)
-        ax.plot(x[shown], y[shown], color=color, lw=3, marker="o", markersize=8)
+        shown = ~np.isnan(height)
+        if not shown.any():
+            continue
+        y = row + 0.9 - 0.5 * height / max(np.nanmax(height) if top is None else top[row], 1e-9)
+        ax.plot(x[shown], y[shown], color=color, lw=3, marker="o" if point_colors is None else "", markersize=8)
+        if point_colors is not None:
+            ax.scatter(x[shown], y[shown], s=64, c=[point_colors[at] for at in x[shown]], zorder=3)
         for at in x[shown][[0, -1]] if ends else x[shown]:
-            ax.annotate(f"{line[at]:.0f}{unit}", (at, y[at]), xytext=(0, 6), textcoords="offset points",
-                        ha="center", va="bottom", color=color)
+            ax.annotate(f"{line[at]:.0f}{unit}", (at, y[at]), xytext=(0, -6 if below else 6),
+                        textcoords="offset points", ha="center", va="top" if below else "bottom",
+                        color=color if point_colors is None else point_colors[at])
         if rising is not None:
             up = rising.iloc[row]
             ax.plot(x[-1] + 0.5, y[-1], "^" if up else "v", markersize=14,
@@ -519,20 +527,33 @@ def _trend_width(groups, square, trend):
 
 
 def _trend_block(sub, found, tested, fdr, kind, cell, square, trend, header, names=True, units=None,
-                 unit=None):
+                 unit=None, lines=None):
     """The share of testable units with each rule per group, as a line and as squares, and the testable
     units per group; with `fdr`, its stars and an up or down arrow from the first group to the last; with
     `names`, the slanted group names above, each with its total from `units` when given; with `unit` (the
     unit's name), a header over each line plot. `cell` is a row's height, `square` a group's width, `trend` a
-    line plot's width and `header` the space above the rules, in inches. Returns the axes of the rule names."""
+    line plot's width and `header` the space above the rules, in inches. Returns the axes of the rule names.
+
+    lines : {label: (first stage, last stage, rule x group shares)}; drawn in place of the one line and its
+            arrow, in the kind's colour on one scale per rule, the first and last point in their stage's
+            colour, the second line's labels under its points."""
     rows, groups = found.shape
     width = _trend_width(groups, square, trend)
     box = lambda left, size: sub.add_axes([left / width, 0, size / width, rows * cell / (rows * cell + header)])
     ax_found, ax_share = box(0, trend), box(trend + TREND_GAP, groups * square)
     ax_tested = box(trend + groups * square + 2 * TREND_GAP, trend)
     share = 100 * found / tested
-    rising = None if fdr is None else share.iloc[:, -1] >= share.iloc[:, 0]
-    _count_rows(ax_found, share, KIND_COLORS[kind], rising=rising, unit="%", ends=True)
+    if lines:
+        lines = [(first, last, line.reindex(found.index)) for first, last, line in lines.values()]
+        top = np.fmax.reduce([line.to_numpy(float) for *_, line in lines], axis=(0, 2))
+        for n, (first, last, line) in enumerate(lines):
+            colors, _ = _category_colors([first, last])
+            points = [colors[first]] + [KIND_COLORS[kind]] * (groups - 2) + [colors[last]]
+            _count_rows(ax_found, line, KIND_COLORS[kind], unit="%", ends=True, top=top, below=n == 1,
+                        point_colors=points)
+    else:
+        rising = None if fdr is None else share.iloc[:, -1] >= share.iloc[:, 0]
+        _count_rows(ax_found, share, KIND_COLORS[kind], rising=rising, unit="%", ends=True)
     ax_found.set_yticks(np.arange(rows) + 0.5, [rule_name(rule, kind) for rule in found.index])
     ax_found.tick_params(length=0)
     ax_share.imshow(share, cmap=PREVALENCE_CMAP, norm=PREVALENCE, aspect="auto",
@@ -561,7 +582,8 @@ def plot_rule_trend(title, blocks, font_size, cell=1.8, square=1.8, trend=3.5, e
     the group names above the first only.
 
     blocks : dicts with 'found' and 'tested' (rule x group counts), 'kind', 'unit', 'units' (total per
-             group), and optionally 'fdr' (per rule) for stars and arrows and 'classes' (per rule) for bands.
+             group), and optionally 'fdr' (per rule) for stars and arrows, 'classes' (per rule) for bands
+             and 'lines' for two lines in place of one, as `_trend_block` takes them.
     cell, square, trend : a row's height, a group's width and a line plot's width, in inches.
     extra_text : also a header over each line plot.
     save   : a folder in summary_downloads, given the figure, named after its title, and each of its
@@ -577,7 +599,7 @@ def plot_rule_trend(title, blocks, font_size, cell=1.8, square=1.8, trend=3.5, e
         head.text(0.5, 0, title, ha="center", va="bottom", fontsize=1.2 * font_size)
         named = [_trend_block(sub, block["found"], block["tested"], block.get("fdr"), block["kind"], cell,
                               square, trend, h, names=n == 0, units=block.get("units"),
-                              unit=block.get("unit") if extra_text else None)
+                              unit=block.get("unit") if extra_text else None, lines=block.get("lines"))
                  for n, (sub, block, h) in enumerate(zip(subs, blocks, headers))]
         for ax, block in zip(named, blocks):
             if "classes" in block:

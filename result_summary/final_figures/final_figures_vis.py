@@ -257,7 +257,7 @@ def save_significance_key(colors, labels, font_size):
 
 
 def plot_fov_maps(cells, fovs, cell_colors, key, width, font_size, dot=10, scale_um=100, scale_bars=0,
-                  scale_font=None, gap_after=None, tags=None, save=None):
+                  scale_font=None, gap_after=None, tags=None, titles=None, save=None):
     """A row of FOV maps, cells coloured by type, the first `scale_bars` with a `scale_um` bar.
 
     key  : the cell types named in the cell type key, in its order; no key when None.
@@ -265,6 +265,7 @@ def plot_fov_maps(cells, fovs, cell_colors, key, width, font_size, dot=10, scale
     scale_font : font size of the scale bar's label; `font_size` when None.
     gap_after : a blank space after this many maps; none when None.
     tags : the corner triangle colours, one per map; `fov_tags` when None, no triangles when empty.
+    titles : a title above each map, one per map; none when None.
     save : a folder in summary_downloads, emptied of its PDFs, then given the row,
            each map on its own (map_1, map_2 …) and the cell type key.
     """
@@ -276,6 +277,8 @@ def plot_fov_maps(cells, fovs, cell_colors, key, width, font_size, dot=10, scale
                      scale_um if n < scale_bars else None, scale_font)
             if tags:
                 _tag(ax, tags[n])
+            if titles:
+                ax.set_title(titles[n])
     if save:
         _save_row(fig, axes, save, "map")
         if key is not None:

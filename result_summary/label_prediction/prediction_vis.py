@@ -22,7 +22,7 @@ REFERENCES = {                     # reference row in the runs: (name in the leg
     ps.COMPOSITION: ("Cell composition", "#6A9C89", "o"),
     "Pathological score only": ("Pathological score", "#D3A55F", "o"),
     "Clinical score only": ("Clinical score", "#9A6A4F", "o"),
-    ps.PANETH: ("Paneth share (Azulay et al.)", "#B97A8E", "D"),
+    ps.PANETH: ("Paneth share", "#B97A8E", "D"),
 }
 QUESTIONS = {                      # prediction name: how the figure says it
     "cortico_response": "Steroid response",

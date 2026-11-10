@@ -171,26 +171,29 @@ def _tag(ax, color):
                          transform=ax.transAxes, clip_on=False, zorder=4))
 
 
-def _side_arrow(ax, colors, found):
-    """A left-to-right band from the first of `colors` to the last, with a dot in each at its ends: an arrow
-    growing toward and pointing at the one side that has the rule (`found`, per side), an even bar when both
-    have it; nothing otherwise."""
-    ax.set(xlim=(0, 1), ylim=(-1, 1))
+def _side_arrow(ax, colors, found, upright=False):
+    """A left-to-right band from the first of `colors` to the last, with a dot in each at its ends: a wedge
+    widening toward the one side that has the rule (`found`, per side), an even bar when both have it;
+    nothing otherwise. With `upright`, top to bottom between the middles of two stacked rows."""
+    ax.set(**({"xlim": (-1, 1), "ylim": (0, 1)} if upright else {"xlim": (0, 1), "ylim": (-1, 1)}))
     ax.axis("off")
     if len(found) != 2 or not any(found):
         return
-    start, stop, head = 0.06, 0.94, 0.04
+    ends, start, stop = ((0.25, 0.75), 0.29, 0.71) if upright else ((0.02, 0.98), 0.06, 0.94)
+    place = (lambda x, y: (y, 1 - x)) if upright else (lambda x, y: (x, y))
     if all(found):
         shape = [(start, -0.25), (stop, -0.25), (stop, 0.25), (start, 0.25)]
     else:
-        right = [(start, -0.08), (stop - head, -0.35), (stop - head, -0.8), (stop, 0),
-                 (stop - head, 0.8), (stop - head, 0.35), (start, 0.08)]
+        right = [(start, -0.08), (stop, -0.35), (stop, 0.35), (start, 0.08)]
         shape = right if found[1] else [(1 - x, y) for x, y in right]
-    band = Polygon(shape, closed=True, facecolor="none", lw=0)
+    band = Polygon([place(x, y) for x, y in shape], closed=True, facecolor="none", lw=0)
     ax.add_patch(band)
-    ax.imshow(np.linspace(0, 1, 256)[None, :], cmap=LinearSegmentedColormap.from_list("sides", colors),
-              extent=(start, stop, -1, 1), aspect="auto", clip_path=band)
-    ax.scatter([0.02, 0.98], [0, 0], s=(0.8 * plt.rcParams["font.size"]) ** 2, c=colors, linewidths=0)
+    gradient = np.linspace(0, 1, 256)
+    ax.imshow(gradient[:, None] if upright else gradient[None, :],
+              cmap=LinearSegmentedColormap.from_list("sides", colors),
+              extent=(-1, 1, 1 - stop, 1 - start) if upright else (start, stop, -1, 1), aspect="auto", clip_path=band)
+    ax.scatter(*zip(*[place(end, 0) for end in ends]), s=(0.8 * plt.rcParams["font.size"]) ** 2, c=colors,
+               linewidths=0)
 
 
 def _row(n, width, gap_after=None):
@@ -427,19 +430,21 @@ def _rule_key(ax, rule, colors, across=False):
 
 def _pair_grid(n, sides, width, vertical):
     """A figure with a row of `n` square axes per side, `sides` rows (columns when `vertical`), an arrow
-    axes ARROW_ROW of one high under them, and one key axes across all sides, after them a square wide, or
-    under the arrow KEY_ROW of one high when `vertical`; `width` long; the rows of axes, the key, the arrow,
-    and how much larger a panel is than PANEL_INCHES."""
+    axes ARROW_ROW of one wide left of all rows (ARROW_ROW high under all columns when `vertical`), and one
+    key axes across all sides, after them a square wide, or under the arrow KEY_ROW of one high when
+    `vertical`; `width` long plus the arrow; the rows of axes, the key, the arrow, and how much larger a
+    panel is than PANEL_INCHES."""
     side = width / (n + 1)
     if vertical:
         fig = plt.figure(layout="constrained", figsize=(sides * side, (n + ARROW_ROW + KEY_ROW) * side))
         grid = fig.add_gridspec(n + 2, sides, height_ratios=[1] * n + [ARROW_ROW, KEY_ROW])
         key, arrow = grid[n + 1, :], grid[n, :]
     else:
-        fig = plt.figure(layout="constrained", figsize=(width, (sides + ARROW_ROW) * side))
-        grid = fig.add_gridspec(sides + 1, n + 1, height_ratios=[1] * sides + [ARROW_ROW])
-        key, arrow = grid[:sides, n], grid[sides, :n]
-    rows = [[fig.add_subplot(grid[(at, row) if vertical else (row, at)]) for at in range(n)] for row in range(sides)]
+        fig = plt.figure(layout="constrained", figsize=(width + ARROW_ROW * side, sides * side))
+        grid = fig.add_gridspec(sides, n + 2, width_ratios=[ARROW_ROW] + [1] * (n + 1))
+        key, arrow = grid[:, n + 1], grid[:, 0]
+    rows = [[fig.add_subplot(grid[(at, row) if vertical else (row, at + 1)]) for at in range(n)]
+            for row in range(sides)]
     return fig, rows, fig.add_subplot(key), fig.add_subplot(arrow), side / PANEL_INCHES
 
 
@@ -449,8 +454,9 @@ def plot_rule_examples(cells, examples, rules, cell_colors, key, width, font_siz
     its map with only the rule's two cell types in colour, its rule map by `_rule_map`, with `network` its
     rule network with the rule in front; and one key of the rule map by `_rule_key` beside all rows
     (one line under them when `vertical`); a `scale_um` bar on every map when given;
-    drawn as in `plot_fov_maps` and `plot_rule_networks`; under them, `_side_arrow` from the first FOV's tag
-    colour to the last's, pointing at the side the rule belongs to.
+    drawn as in `plot_fov_maps` and `plot_rule_networks`; left of the rows (under the columns when
+    `vertical`), `_side_arrow` from the first FOV's tag colour to the last's, pointing at the side the rule
+    belongs to.
 
     examples : {name: ((centre, neighbour), kind, [(FOV, score, tag colour, has the rule), ...])}, the
                score as `rule_examples_helper.rule_scores` gives it, the tag in the corner of the FOV's maps.
@@ -478,7 +484,7 @@ def plot_rule_examples(cells, examples, rules, cell_colors, key, width, font_siz
                 for ax in axes[:3]:
                     _tag(ax, tag)
             _rule_key(key_ax, rule, cell_colors, across=vertical)
-            _side_arrow(arrow_ax, [tag for *_, tag, _ in sides], [found for *_, found in sides])
+            _side_arrow(arrow_ax, [tag for *_, tag, _ in sides], [found for *_, found in sides], upright=not vertical)
             rows[0][0].set_title(rule_name(rule, kind), loc="left", color=KIND_COLORS[kind])
         if save:
             _save_parts(fig, [ax for axes in rows for ax in axes] + [key_ax, arrow_ax], folder, name, name)

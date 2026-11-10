@@ -21,7 +21,7 @@ TRENDS = {  # groups in order, and whether all are tested at once rather than th
     "Pathological stage": (["Control", 0, 1, 2, 3], False),
     "GI stage": (["Control", 0, 1, 2, 3], False),
     "Cortico Response": (["Responder", "Non-responder"], False),
-    "Days after Transplant grouped": (["Control", "<30", "30-100", ">100"], True),
+    "Days after Transplant grouped": (["<30", "30-100", ">100"], True),
 }
 TITLES = {"Days after Transplant grouped": "Days after transplantation"}
 

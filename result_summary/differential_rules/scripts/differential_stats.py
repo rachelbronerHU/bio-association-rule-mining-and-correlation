@@ -228,6 +228,16 @@ def trend_test(values, groups, order, all_groups=False, min_testable=10, min_sha
                              index=found.index[keep])}
 
 
+def counts_by(values, groups):
+    """Per rule: units with it and testable units per group, over the units of `groups`.
+
+    values : rule x unit; 1 has the rule, 0 testable without it, NaN not testable.
+    groups : the group of each unit, a Series over the units.
+    """
+    values = values[groups.index]
+    return values.T.groupby(groups).sum().T, values.notna().T.groupby(groups).sum().T
+
+
 def gaps(values, groups, first, last, min_testable=10, min_share=0.1, n_permutations=5_000):
     """Per rule: its mean in `first` and `last` over their testable units, the gap (`last` minus
     `first`), the testable units of each, and the permutation p and FDR of the gap; lowest p first.

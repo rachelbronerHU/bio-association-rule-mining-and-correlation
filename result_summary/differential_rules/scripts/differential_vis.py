@@ -869,6 +869,38 @@ def plot_time_coverage(metadata, day_col, group_col, groups, save=None):
     _finish(fig, save)
 
 
+def plot_crossed_ends(found, tested, lines, ticks, title, save=None):
+    """One row per rule: the share of its testable FOVs with it at the two ends of each of `lines`
+    ({label: (first group, last group)}), a line each in its last group's stage colour, each point
+    labelled with its share and testable FOVs; a line with no testable FOVs at an end is left out.
+    `ticks` names the two ends."""
+    columns = [group for ends in lines.values() for group in ends]
+    tested = tested.reindex(columns=columns, fill_value=0)
+    share = 100 * found.reindex(columns=columns) / tested.where(tested > 0)
+    fig, axes = plt.subplots(len(found), 1, figsize=(6.5, 0.9 * len(found) + 1.3), sharex=True, squeeze=False)
+    for ax, rule in zip(axes[:, 0], found.index):
+        for n, (label, ends) in enumerate(lines.items()):
+            y = share.loc[rule, list(ends)].to_numpy(float)
+            if np.isnan(y).any():
+                continue
+            color = _STAGE_COLORS[ends[1].split()[-1]]
+            ax.plot([0, 1], y, color=color, lw=2.5, marker="o", label=label)
+            for x in (0, 1):
+                ax.annotate(f"{y[x]:.0f}% (n={tested.loc[rule, ends[x]]})", (x, y[x]), color=color,
+                            xytext=(0, 6 if n == 0 else -6), textcoords="offset points",
+                            ha="center", va="bottom" if n == 0 else "top", fontsize=8)
+        ax.set(xlim=(-0.4, 1.4), ylim=(-20, 120), yticks=[])
+        ax.set_ylabel(rule, rotation=0, ha="right", va="center")
+        tidy_axes(ax, hide=("top", "right", "left"))
+    axes[-1, 0].set_xticks([0, 1], ticks)
+    handles = [Line2D([], [], color=_STAGE_COLORS[ends[1].split()[-1]], lw=2.5, marker="o", label=label)
+               for label, ends in lines.items()]
+    fig.legend(handles=handles, frameon=False, ncol=len(lines), loc="upper center", bbox_to_anchor=(0.5, 0.97))
+    fig.suptitle(title, fontsize=13, y=1.0)
+    fig.tight_layout(rect=(0, 0, 1, 0.93))
+    _finish(fig, save)
+
+
 def plot_temporal_screen(result, scope=None, fdr_threshold=0.05, name_top=8, save=None):
     """All tested rules: largest between-bin change against temporal FDR."""
     if result.empty:

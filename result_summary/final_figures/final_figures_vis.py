@@ -29,6 +29,7 @@ TREND_GAP = 0.4
 RULE_SIZE = 2.5
 ARROW_ROW = 0.3
 RESPONSE_TAGS = ["#7B5EA7", "#E0A21B"]   # responder, non-responder: apart from the stage tags
+TIME_TAGS = ["#8FD3DA", "#1B9AAA"]       # <30, >100 days after transplantation
 KEY_ROW = 0.3
 CLASS_COLORS = {
     "Immune–Immune": "#E3DCF2",

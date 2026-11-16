@@ -87,8 +87,9 @@ def _save_boxes(fig, boxes, folder):
 
 def _save_parts(fig, parts, folder, name, piece):
     """`fig` saved as folder/<name>, and each part (axes or subfigure) cut out on its own
-    as <piece>_1, <piece>_2 …"""
+    as <piece>_1, <piece>_2 …; the layout then frozen."""
     save_figure(fig, name, figure_dir=folder)
+    fig.set_layout_engine("none")
     _save_boxes(fig, {f"{piece}_{n}": part.get_tightbbox() for n, part in enumerate(parts, 1)}, folder)
 
 
@@ -409,18 +410,17 @@ def _rule_map(ax, cells, score, colors, dot, scale_um):
                linewidths=0, c=shades)
 
 
-def _rule_key(ax, rule, colors, across=False):
-    """Per cell type of `rule`, centre on top (first when `across`, all on one line): its counted and not
-    counted dot as in `_rule_map`, then its name."""
+def _rule_key(ax, rule, colors, under=False):
+    """Per cell type of `rule`, centre on top, a line: its counted and not counted dot as in `_rule_map`, then
+    its name; when `under`, the lines from the left edge, centred on the axes' height."""
     size = plt.rcParams["font.size"]
-    if across:
-        step = size * (3.5 + 0.6 * max(map(len, rule)))
-        for n, cell_type in enumerate(rule):
-            for x, color in zip([0.5 * size, 1.7 * size], _shade(colors[cell_type], [1, 0])):
-                ax.scatter([0], [0.5], s=(0.8 * size) ** 2, linewidths=0, c=[color],
-                           transform=offset_copy(ax.transAxes, ax.figure, x=n * step + x, units="points"))
-            ax.text(0, 0.5, cell_type, va="center",
-                    transform=offset_copy(ax.transAxes, ax.figure, x=n * step + 2.7 * size, units="points"))
+    if under:
+        at = lambda x, line: offset_copy(ax.transAxes, ax.figure, x=x * size,
+                                         y=(len(rule) / 2 - line - 0.5) * 1.4 * size, units="points")
+        for line, cell_type in enumerate(rule):
+            for x, color in zip([0.5, 1.7], _shade(colors[cell_type], [1, 0])):
+                ax.scatter([0], [0.5], s=(0.8 * size) ** 2, linewidths=0, c=[color], transform=at(x, line))
+            ax.text(0, 0.5, cell_type, va="center", transform=at(2.7, line))
         ax.set(xlim=(0, 1), ylim=(0, 1))
         ax.axis("off")
         return
@@ -486,7 +486,7 @@ def plot_rule_examples(cells, examples, rules, cell_colors, key, width, font_siz
                              line * scale, strongest, shown=rule)
                 for ax in axes[:3]:
                     _tag(ax, tag)
-            _rule_key(key_ax, rule, cell_colors, across=vertical)
+            _rule_key(key_ax, rule, cell_colors, under=vertical)
             _side_arrow(arrow_ax, [tag for *_, tag, _ in sides], [found for *_, found in sides], upright=not vertical)
             rows[0][0].set_title(rule_name(rule, kind), loc="left", color=KIND_COLORS[kind])
         if save:
@@ -587,8 +587,8 @@ def _trend_block(sub, found, tested, fdr, kind, cell, square, trend, header, nam
 
 
 def plot_rule_trend(title, blocks, font_size, cell=1.8, square=1.8, trend=3.5, extra_text=False, save=None):
-    """One titled figure: blocks of rules across groups, one under the other, drawn by `_trend_block`,
-    the group names above the first only.
+    """One figure: blocks of rules across groups, one under the other, drawn by `_trend_block`, the group
+    names above the first only and the title beside them, over the rule names.
 
     blocks : dicts with 'found' and 'tested' (rule x group counts), 'kind', 'unit', 'units' (total per
              group), and optionally 'fdr' (per rule) for stars and arrows, 'classes' (per rule) for bands
@@ -601,15 +601,16 @@ def plot_rule_trend(title, blocks, font_size, cell=1.8, square=1.8, trend=3.5, e
     longest = max(len(str(group)) for group in blocks[0]["found"].columns) + 8 * ("units" in blocks[0])
     header = (1.5 + 0.4 * longest) * font_size / 72
     headers = [header] + [font_size / 72] * (len(blocks) - 1)
-    heights = [3 * font_size / 72] + [len(block["found"]) * cell + h for block, h in zip(blocks, headers)]
+    heights = [len(block["found"]) * cell + h for block, h in zip(blocks, headers)]
     with plt.rc_context(_fonts(font_size)):
         fig = plt.figure(figsize=(_trend_width(blocks[0]["found"].shape[1], square, trend), sum(heights)))
-        head, *subs = fig.subfigures(len(heights), 1, height_ratios=heights, squeeze=False)[:, 0]
-        head.text(0.5, 0, title, ha="center", va="bottom", fontsize=1.2 * font_size)
+        subs = fig.subfigures(len(heights), 1, height_ratios=heights, squeeze=False)[:, 0]
         named = [_trend_block(sub, block["found"], block["tested"], block.get("fdr"), block["kind"], cell,
                               square, trend, h, names=n == 0, units=block.get("units"),
                               unit=block.get("unit") if extra_text else None, lines=block.get("lines"))
                  for n, (sub, block, h) in enumerate(zip(subs, blocks, headers))]
+        named[0].annotate(title, (0, 1), xycoords="axes fraction", xytext=(-0.5 * font_size, 0.5 * font_size),
+                          textcoords="offset points", ha="right", va="bottom", fontsize=1.2 * font_size)
         for ax, block in zip(named, blocks):
             if "classes" in block:
                 _class_bands(ax, np.arange(len(block["found"])) + 0.5,
@@ -618,7 +619,6 @@ def plot_rule_trend(title, blocks, font_size, cell=1.8, square=1.8, trend=3.5, e
         folder = _FIGURE_DIR / save
         name = title.replace(" | ", "_").replace(" ", "_")
         boxes = [sub.get_tightbbox() for sub in subs]
-        boxes[0] = Bbox.union([head.get_tightbbox(), boxes[0]])
         left, right = min(box.x0 for box in boxes), max(box.x1 for box in boxes)
         boxes = [Bbox([[left, box.y0], [right, box.y1]]) for box in boxes]
         save_figure(fig, name, figure_dir=folder)
@@ -774,6 +774,7 @@ def plot_both_groups(runs, references, best_color, width, font_size, save=None):
     with plt.rc_context(_fonts(font_size)):
         fig, (sides, average) = plt.subplots(1, 2, sharey=True, layout="constrained",
                                              figsize=(width, 0.9 * len(rows) + 1.5))
+        fig.get_layout_engine().set(wspace=0.08)
         sides.axvline(50, color=INK, lw=1.5, ls=(0, (4, 2)), zorder=0)
         sides.hlines(y, shown[["positive_right", "negative_right"]].min(axis=1),
                      shown[["positive_right", "negative_right"]].max(axis=1), colors=colors, lw=3, zorder=1)
@@ -794,6 +795,7 @@ def plot_both_groups(runs, references, best_color, width, font_size, save=None):
             ax.set_axisbelow(True)
             ax.tick_params(axis="y", length=0)
             ax.spines[["top", "right", "left"]].set_visible(False)
+        _names_to_left(fig, [sides])
     if save:
         folder = _save_row(fig, [sides, average], save, "panel")
     plt.show()
@@ -803,40 +805,56 @@ def plot_both_groups(runs, references, best_color, width, font_size, save=None):
                           label=best["negative"])], font_size, "groups", folder)
 
 
-def plot_rule_weights(weights, kinds, sides, width, font_size, classes=None, save=None):
-    """`plot_weights` for rules: each rule named with its kind's arrow and in its kind's colour.
+def plot_rule_weights(weights, kinds, sides, width, font_size, classes=None, more=(), row=0.5, save=None):
+    """`plot_weights` for rules: each rule named with its kind's arrow and in its kind's colour; beside them
+    the blocks of `more` ([(name → weight, colour)]), each in its one colour.
 
     kinds   : the kind per rule.
     classes : the class per rule, a band behind its name as in `plot_rule_trend`; none when None.
     """
     names = {rule: rule_name(rule, kinds[rule]) for rule in weights.index}
-    plot_weights(weights.rename(names), {names[rule]: KIND_COLORS[kind] for rule, kind in kinds.items()},
-                 sides, width, font_size, None if classes is None else classes.rename(names), save)
+    colors = {names[rule]: KIND_COLORS[kind] for rule, kind in kinds.items()}
+    for other, color in more:
+        colors |= dict.fromkeys(other.index, color)
+    plot_weights([weights.rename(names), *(other for other, _ in more)], colors, sides, width, font_size,
+                 None if classes is None else classes.rename(names), row, save)
 
 
-def plot_weights(weights, colors, sides, width, font_size, classes=None, save=None):
-    """A bar per name of `weights` (name → weight), lowest at the bottom, in its colour of `colors`; to the right
-    pushes toward the second of `sides` (the two groups' names), to the left toward the first.
+def plot_weights(blocks, colors, sides, width, font_size, classes=None, row=0.5, save=None):
+    """Per block of `blocks` (name → weight), side by side on one weight scale and aligned at the top: a bar
+    per name, highest at the top, in its colour of `colors`; to the right pushes toward the second of `sides`
+    (the two groups' names), to the left toward the first, named over the first block. `row` is a bar's
+    height in inches.
 
     classes : the class per name, a band behind it as in `plot_rule_trend`; none when None.
-    save    : a folder in summary_downloads, emptied of its PDFs, then given the bars.
+    save    : a folder in summary_downloads, emptied of its PDFs, then given the bars, and with more than one
+              block each on its own (weights_1, weights_2 …).
     """
-    weights = weights.sort_values()
+    blocks = [block.sort_values(ascending=False) for block in blocks]
+    rows = max(map(len, blocks))
     with plt.rc_context(_fonts(font_size)):
-        fig, ax = plt.subplots(layout="constrained", figsize=(width / 2, 0.5 * len(weights) + 1))
-        ax.barh(weights.index, weights, color=[colors[name] for name in weights.index])
-        ax.axvline(0, color=INK, lw=1)
-        ax.set(xlabel="Weight")
-        at_zero = blended_transform_factory(ax.transData, ax.transAxes)
-        ax.text(0, 1, f"← {sides[0]}  ", transform=at_zero, ha="right", va="bottom")
-        ax.text(0, 1, f"  {sides[1]} →", transform=at_zero, ha="left", va="bottom")
-        ax.xaxis.set_major_locator(MaxNLocator(3))
-        ax.tick_params(axis="y", length=0)
-        ax.spines[["top", "right", "left"]].set_visible(False)
-        _names_to_left(fig, [ax])
-        if classes is not None:
-            _class_bands(ax, range(len(weights)), classes.reindex(weights.index), right=0)
-    if save:
+        fig, axes = plt.subplots(1, len(blocks), sharex=True, squeeze=False, layout="constrained",
+                                 figsize=(width / 2 * len(blocks), row * rows + 1))
+        axes = list(axes[0])
+        for ax, block in zip(axes, blocks):
+            ax.barh(range(len(block)), block, color=[colors[name] for name in block.index])
+            ax.set_yticks(range(len(block)), block.index)
+            ax.set(ylim=(rows - 0.4, -0.6), xlabel="Weight")
+            ax.axvline(0, color=INK, lw=1)
+            ax.xaxis.set_major_locator(MaxNLocator(3))
+            ax.tick_params(axis="y", length=0)
+            ax.spines[["top", "right", "left"]].set_visible(False)
+        at_zero = blended_transform_factory(axes[0].transData, axes[0].transAxes)
+        axes[0].text(0, 1, f"← {sides[0]}  ", transform=at_zero, ha="right", va="bottom")
+        axes[0].text(0, 1, f"  {sides[1]} →", transform=at_zero, ha="left", va="bottom")
+        _names_to_left(fig, axes)
+        for ax, block in zip(axes, blocks) if classes is not None else []:
+            banded = block.index.isin(classes.index)
+            if banded.any():
+                _class_bands(ax, np.flatnonzero(banded), classes.reindex(block.index[banded]), right=0)
+    if save and len(blocks) > 1:
+        _save_row(fig, axes, save, "weights")
+    elif save:
         save_figure(fig, "weights", figure_dir=_fresh_folder(save))
     plt.show()
 

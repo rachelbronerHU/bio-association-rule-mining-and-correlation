@@ -7,6 +7,7 @@ as its last run finishes.
     python run_predictions.py                        # run, save and plot
     python run_predictions.py --plot                 # plot the saved runs again without rerunning
     python run_predictions.py --composition-weights  # only the cell composition weights, from the saved runs
+    python run_predictions.py --only pathological_score  # only these predictions (names as in output/), with any flag above
 """
 import os
 import sys
@@ -31,12 +32,15 @@ LATE = dict(target="Days after Transplant grouped", value=">100", positive=None,
             only_patients_with_muscle_and_epithelium=False, without_muscle_rules=False)
 DIAGNOSIS = dict(target="Diagnosis", value=None, positive="AML",
                  only_patients_with_muscle_and_epithelium=False, without_muscle_rules=False)
+STAGE = dict(target="Pathological score", value=None, positive="Severe", negative="Control",
+             controls=True, only_patients_with_muscle_and_epithelium=False, without_muscle_rules=False)
+CLINICAL_STAGE = {**STAGE, "target": "Clinical score"}
 
 VERSIONS = [{},
             {"only_patients_with_muscle_and_epithelium": True},
             {"without_muscle_rules": True}]
 PREDICTIONS = [{**prediction, **version}
-               for prediction in (CORTICO, NRM, SURVIVAL, EARLY, LATE, DIAGNOSIS)
+               for prediction in (CORTICO, NRM, SURVIVAL, EARLY, LATE, DIAGNOSIS, STAGE, CLINICAL_STAGE)
                for version in VERSIONS]
 UNITS = ["patient", "FOV"]
 
@@ -134,6 +138,9 @@ def save_composition_weights(cells, fovs):
 
 
 if __name__ == "__main__":
+    if "--only" in sys.argv:
+        names = sys.argv[sys.argv.index("--only") + 1:]
+        PREDICTIONS = [prediction for prediction in PREDICTIONS if ps.name_of(prediction) in names]
     if "--plot" in sys.argv:
         for prediction in PREDICTIONS:
             for unit in UNITS:

@@ -8,6 +8,8 @@ A prediction is a dict:
     target   : the biopsy column to predict
     value    : None for the column's two values; a value for it vs everything else
     positive : with value None, the "+" side (weights above 0 push toward it)
+    negative : optional, with value None; the "-" side, every other value left out
+    controls : optional; True keeps the control patients
     only_patients_with_muscle_and_epithelium : Azulay et al.'s filter for their NRM model
     without_muscle_rules : drop every rule that names Muscle
 """
@@ -82,9 +84,9 @@ MODELS = {
 # ---------------------------------------------------------------------------
 
 def load_fovs():
-    """Cells, and the FOVs of this organ's transplanted patients, each with every biopsy column."""
+    """Cells, and the FOVs of this organ's patients and controls, each with every biopsy column."""
     cells, fovs, biopsies = dh.load_spatial_data()
-    fovs = fovs[(fovs["Organ"] == ORGAN) & fovs["Biopsy_ID"].notna()]
+    fovs = fovs[fovs["Organ"] == ORGAN]
     missing = [column for column in biopsies if column not in fovs]
     return cells, fovs.merge(biopsies[["Biopsy_ID"] + missing], on="Biopsy_ID", how="left")
 
@@ -108,6 +110,8 @@ def sides(prediction, fovs):
     column = fovs[target]
     if value is not None:
         return value, f"not {value}", column.eq(value).astype(int)
+    if prediction.get("negative") is not None:
+        column = column.where(column.isin([positive, prediction["negative"]]))
     values = sorted(column.dropna().unique())
     if len(values) != 2 or positive not in values:
         raise ValueError(f"{target} has the values {values}: set value to one of them, "
@@ -130,6 +134,8 @@ def with_muscle_and_epithelium(cells, fovs):
 
 def patients_of(prediction, cells, fovs):
     """The FOVs of the patients this prediction uses, each with its side."""
+    if not prediction.get("controls"):
+        fovs = fovs[fovs["Biopsy_ID"].notna()]
     positive, negative, side = sides(prediction, fovs)
     fovs = fovs.assign(side=side, positive=positive, negative=negative).dropna(subset=["side"])
     if prediction["only_patients_with_muscle_and_epithelium"]:
@@ -201,12 +207,12 @@ def paneth_table(cells, fovs, unit):
 
 def all_tables(rules, cells, fovs, unit):
     """((rule set, feature, min patients), table) for every setting in the grid. The first
-    are references with no rules: cell composition, each severity score alone, and the
-    Paneth share."""
+    are references with no rules: cell composition, each severity score alone (not with
+    controls, which have no score), and the Paneth share."""
     unit = UNIT_COLUMNS[unit]
     rules = rules[rules["FOV"].isin(fovs["FOV"])]
     yield (COMPOSITION, "", np.nan), composition_table(cells, fovs, unit)
-    for column in SEVERITY:
+    for column in SEVERITY if fovs["Biopsy_ID"].notna().all() else []:
         yield (f"{column} only", "", np.nan), severity_table(fovs, unit, column)
     yield (PANETH, "", np.nan), paneth_table(cells, fovs, unit)
     for (name, (kinds, pairwise)), feature, share in itertools.product(

@@ -26,6 +26,8 @@ FADED = 0.2
 BACKDROP, BACKDROP_SIZE = "#f0efeb", 0.5
 PALE, PALE_GREY = 0.3, "#c9c8c2"
 TREND_GAP = 0.4
+TESTED_GAP = 0.8
+EDGE = 0.1
 RULE_SIZE = 2.5
 ARROW_ROW = 0.3
 RESPONSE_TAGS = ["#7B5EA7", "#E0A21B"]   # responder, non-responder: apart from the stage tags
@@ -53,11 +55,11 @@ def _names_left(ax, aligned=()):
     return ax.transAxes.inverted().transform((left, 0))[0]
 
 
-def _class_bands(ax, centers, classes, aligned=(), right=1):
-    """A soft band behind each row, from the left edge of its names (and those of the `aligned` axes)
-    to `right` in the axes' units (its right edge; 0 for its left, behind the names only), at `centers` in
-    data units, coloured by its rule's class (CLASS_COLORS)."""
-    left = _names_left(ax, aligned)
+def _class_bands(ax, centers, classes, aligned=(), right=1, left=None):
+    """A soft band behind each row, from `left` in the axes' units (default the left edge of its names and
+    those of the `aligned` axes) to `right` (its right edge; 0 for its left, behind the names only), at
+    `centers` in data units, coloured by its rule's class (CLASS_COLORS)."""
+    left = _names_left(ax, aligned) if left is None else left
     across = blended_transform_factory(ax.transAxes, ax.transData)
     for center, name in zip(centers, classes):
         ax.add_patch(Rectangle((left, center - 0.43), right - left, 0.86, transform=across, lw=0, zorder=0,
@@ -80,6 +82,7 @@ def _fresh_folder(save):
 def _save_boxes(fig, boxes, folder):
     """`fig` cut to each box of `boxes` ({name: box in display units}), saved as folder/<name>.pdf,
     saying where."""
+    folder.mkdir(parents=True, exist_ok=True)
     for name, box in boxes.items():
         fig.savefig(folder / f"{name}.pdf", bbox_inches=box.transformed(fig.dpi_scale_trans.inverted()))
     print(f"saved {', '.join(boxes)} in {folder}")
@@ -513,12 +516,12 @@ def _count_rows(ax, counts, color, heights=None, rising=None, unit="", ends=Fals
         shown = ~np.isnan(height)
         if not shown.any():
             continue
-        y = row + 0.9 - 0.5 * height / max(np.nanmax(height) if top is None else top[row], 1e-9)
+        y = row + 0.88 - 0.38 * height / max(np.nanmax(height) if top is None else top[row], 1e-9)
         ax.plot(x[shown], y[shown], color=color, lw=3, marker="o" if point_colors is None else "", markersize=8)
         if point_colors is not None:
             ax.scatter(x[shown], y[shown], s=64, c=[point_colors[at] for at in x[shown]], zorder=3)
         for at in x[shown][[0, -1]] if ends else x[shown]:
-            ax.annotate(f"{line[at]:.0f}{unit}", (at, y[at]), xytext=(0, -6 if below else 6),
+            ax.annotate(f"{line[at]:.0f}{unit}", (at, y[at]), xytext=(0, -4 if below else 4),
                         textcoords="offset points", ha="center", va="top" if below else "bottom",
                         color=color if point_colors is None else point_colors[at])
         if rising is not None:
@@ -531,26 +534,28 @@ def _count_rows(ax, counts, color, heights=None, rising=None, unit="", ends=Fals
 
 
 def _trend_width(groups, square, trend):
-    """Width of a trend block in inches: two line plots, the squares, and TREND_GAP inches on each side."""
-    return 2 * trend + groups * square + 2 * TREND_GAP
+    """Width of a trend block in inches: two line plots, the squares, TREND_GAP inches left of them and
+    TESTED_GAP right of them."""
+    return 2 * trend + groups * square + TREND_GAP + TESTED_GAP
 
 
-def _trend_block(sub, found, tested, fdr, kind, cell, square, trend, header, names=True, units=None,
+def _trend_block(sub, found, tested, fdr, kind, cell, square, trend, header, left, names=True, units=None,
                  unit=None, lines=None):
     """The share of testable units with each rule per group, as a line and as squares, and the testable
     units per group; with `fdr`, its stars and an up or down arrow from the first group to the last; with
     `names`, the slanted group names above, each with its total from `units` when given; with `unit` (the
     unit's name), a header over each line plot. `cell` is a row's height, `square` a group's width, `trend` a
-    line plot's width and `header` the space above the rules, in inches. Returns the axes of the rule names.
+    line plot's width, `header` the space above the rules and `left` the space kept for the rule names, in
+    inches. Returns the axes of the rule names.
 
     lines : {label: (first stage, last stage, rule x group shares)}; drawn in place of the one line and its
             arrow, in the kind's colour on one scale per rule, the first and last point in their stage's
             colour, the second line's labels under its points."""
     rows, groups = found.shape
-    width = _trend_width(groups, square, trend)
-    box = lambda left, size: sub.add_axes([left / width, 0, size / width, rows * cell / (rows * cell + header)])
+    width = left + _trend_width(groups, square, trend)
+    box = lambda x, size: sub.add_axes([(left + x) / width, 0, size / width, rows * cell / (rows * cell + header)])
     ax_found, ax_share = box(0, trend), box(trend + TREND_GAP, groups * square)
-    ax_tested = box(trend + groups * square + 2 * TREND_GAP, trend)
+    ax_tested = box(trend + groups * square + TREND_GAP + TESTED_GAP, trend)
     share = 100 * found / tested
     if lines:
         lines = [(first, last, line.reindex(found.index)) for first, last, line in lines.values()]
@@ -586,43 +591,46 @@ def _trend_block(sub, found, tested, fdr, kind, cell, square, trend, header, nam
     return ax_found
 
 
-def plot_rule_trend(title, blocks, font_size, cell=1.8, square=1.8, trend=3.5, extra_text=False, save=None):
+def plot_rule_trend(title, blocks, font_size, cell=1.8, square=1.8, trend=3.5, names=4.5, extra_text=False,
+                    save=None):
     """One figure: blocks of rules across groups, one under the other, drawn by `_trend_block`, the group
-    names above the first only and the title beside them, over the rule names.
+    names above the first only and the title at the top left, over the rule names.
 
     blocks : dicts with 'found' and 'tested' (rule x group counts), 'kind', 'unit', 'units' (total per
              group), and optionally 'fdr' (per rule) for stars and arrows, 'classes' (per rule) for bands
              and 'lines' for two lines in place of one, as `_trend_block` takes them.
     cell, square, trend : a row's height, a group's width and a line plot's width, in inches.
+    names  : the width kept for the rule names, in inches; with the same sizes, every figure has the same
+             width and its columns in the same place. Prints the width needed when a name does not fit.
     extra_text : also a header over each line plot.
-    save   : a folder in summary_downloads, given the figure, named after its title, and each of its
-             blocks on its own (<name>_1, <name>_2 …), the first with the title, all as wide so they line up.
+    save   : a folder in summary_downloads, given the whole figure, named after its title, and each of its
+             blocks on its own (<name>_1, <name>_2 …), the first with the title.
     """
     longest = max(len(str(group)) for group in blocks[0]["found"].columns) + 8 * ("units" in blocks[0])
     header = (1.5 + 0.4 * longest) * font_size / 72
     headers = [header] + [font_size / 72] * (len(blocks) - 1)
     heights = [len(block["found"]) * cell + h for block, h in zip(blocks, headers)]
+    edge = (EDGE - names) / trend
     with plt.rc_context(_fonts(font_size)):
-        fig = plt.figure(figsize=(_trend_width(blocks[0]["found"].shape[1], square, trend), sum(heights)))
+        fig = plt.figure(figsize=(names + _trend_width(blocks[0]["found"].shape[1], square, trend), sum(heights)))
         subs = fig.subfigures(len(heights), 1, height_ratios=heights, squeeze=False)[:, 0]
         named = [_trend_block(sub, block["found"], block["tested"], block.get("fdr"), block["kind"], cell,
-                              square, trend, h, names=n == 0, units=block.get("units"),
+                              square, trend, h, names, names=n == 0, units=block.get("units"),
                               unit=block.get("unit") if extra_text else None, lines=block.get("lines"))
                  for n, (sub, block, h) in enumerate(zip(subs, blocks, headers))]
-        named[0].annotate(title, (0, 1), xycoords="axes fraction", xytext=(-0.5 * font_size, 0.5 * font_size),
-                          textcoords="offset points", ha="right", va="bottom", fontsize=1.2 * font_size)
+        named[0].annotate(title, (edge, 1), xycoords="axes fraction", xytext=(0, 2.2 * font_size),
+                          textcoords="offset points", ha="left", va="bottom", fontsize=1.2 * font_size)
+        if _names_left(named[0], named) < edge:
+            print(f"{title}: a rule name is wider than names={names}; use "
+                  f"{names + (edge - _names_left(named[0], named)) * trend:.1f}")
         for ax, block in zip(named, blocks):
             if "classes" in block:
                 _class_bands(ax, np.arange(len(block["found"])) + 0.5,
-                             block["classes"].reindex(block["found"].index), named)
+                             block["classes"].reindex(block["found"].index), left=edge)
     if save:
-        folder = _FIGURE_DIR / save
         name = title.replace(" | ", "_").replace(" ", "_")
-        boxes = [sub.get_tightbbox() for sub in subs]
-        left, right = min(box.x0 for box in boxes), max(box.x1 for box in boxes)
-        boxes = [Bbox([[left, box.y0], [right, box.y1]]) for box in boxes]
-        save_figure(fig, name, figure_dir=folder)
-        _save_boxes(fig, {f"{name}_{n}": box for n, box in enumerate(boxes, 1)}, folder)
+        _save_boxes(fig, {name: fig.bbox} | {f"{name}_{n}": sub.bbox for n, sub in enumerate(subs, 1)},
+                    _FIGURE_DIR / save)
     plt.show()
 
 

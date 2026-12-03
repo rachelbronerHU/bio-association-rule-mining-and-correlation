@@ -11,8 +11,8 @@ from matplotlib.patches import Circle, FancyArrowPatch, Patch, Polygon, Rectangl
 from matplotlib.ticker import MaxNLocator
 from matplotlib.transforms import Bbox, blended_transform_factory, offset_copy
 
-from vis_helper import (_category_colors, _cell_handles, save_figure, rule_name, INK, GRID, ZERO, UP_ARROW,
-                        DOWN_ARROW, KIND_COLORS)
+from vis_helper import (_category_colors, _cell_handles, save_figure, rule_name, draw_lift_ends,
+                        draw_fired_share, INK, GRID, ZERO, UP_ARROW, DOWN_ARROW, KIND_COLORS, CLASS_COLORS)
 
 _FIGURE_DIR = Path(__file__).resolve().parent / "summary_downloads"
 _KEY_DIR = _FIGURE_DIR / "keys"
@@ -20,26 +20,20 @@ PANEL_INCHES = 2.5
 
 EDGE_LAYER = {"avoids": 1, "attracts": 2}
 PREVALENCE, PREVALENCE_CMAP = Normalize(0, 100), "YlOrRd"
-PC_TAG_MAPS = ("Blues", "YlOrBr")
 EDGE_HEADS = {"attracts": "-|>,head_length=0.6,head_width=0.4", "avoids": "-[,widthB=0.6,lengthB=0"}
 FADED = 0.2
 BACKDROP, BACKDROP_SIZE = "#f0efeb", 0.5
 PALE, PALE_GREY = 0.3, "#c9c8c2"
 TREND_GAP = 0.4
 TESTED_GAP = 0.8
-EDGE = 0.1
+EDGE = 0.35
 RULE_SIZE = 2.5
 ARROW_ROW = 0.3
 RESPONSE_TAGS = ["#7B5EA7", "#E0A21B"]   # responder, non-responder: apart from the stage tags
 TIME_TAGS = ["#8FD3DA", "#1B9AAA"]       # <30, >100 days after transplantation
 KEY_ROW = 0.3
-CLASS_COLORS = {
-    "Immune–Immune": "#E3DCF2",
-    "Immune–Epithel": "#FCE0C8",
-    "Immune–Stroma": "#D3EDDC",
-    "Tissue structure": "#F6EDC4",
-}
 STRIPE = 0.25
+CLASS_MARK, CLASS_GAP = 0.6, 0.3   # the class square beside a rule name and its gap to the name, in font sizes
 
 
 def _fonts(size):
@@ -55,20 +49,39 @@ def _names_left(ax, aligned=()):
     return ax.transAxes.inverted().transform((left, 0))[0]
 
 
-def _class_bands(ax, centers, classes, aligned=(), right=1, left=None):
-    """A soft band behind each row, from `left` in the axes' units (default the left edge of its names and
-    those of the `aligned` axes) to `right` (its right edge; 0 for its left, behind the names only), at
-    `centers` in data units, coloured by its rule's class (CLASS_COLORS)."""
-    left = _names_left(ax, aligned) if left is None else left
+def _class_squares(ax, centers, classes, aligned=()):
+    """A square at each row, CLASS_MARK of the font size wide and CLASS_GAP of it left of the names of `ax` and
+    of the `aligned` axes (so they share one column), at `centers` in data units, coloured by its rule's class
+    (CLASS_COLORS)."""
+    size = plt.rcParams["font.size"]
+    per_point = ax.get_figure(root=True).dpi / 72 / ax.bbox.width
+    middle = _names_left(ax, aligned) - (CLASS_GAP + CLASS_MARK / 2) * size * per_point
     across = blended_transform_factory(ax.transAxes, ax.transData)
     for center, name in zip(centers, classes):
-        ax.add_patch(Rectangle((left, center - 0.43), right - left, 0.86, transform=across, lw=0, zorder=0,
-                               color=CLASS_COLORS.get(name, "white"), clip_on=False))
+        if name in CLASS_COLORS:
+            ax.plot(middle, center, **_class_square(CLASS_COLORS[name]), transform=across, clip_on=False)
+
+
+def _class_square(color):
+    """The look of a class square in `color`, for the rows and for the keys alike."""
+    return dict(marker="s", ms=CLASS_MARK * plt.rcParams["font.size"], mew=0, color=color, linestyle="none")
+
+
+def _class_handles(colors=CLASS_COLORS):
+    return [Line2D([], [], **_class_square(color), label=group) for group, color in colors.items()]
+
+
+def _class_key(fig):
+    """The rule classes in one row under `fig`, as squares; returns it."""
+    return fig.legend(handles=_class_handles(), loc="upper center", bbox_to_anchor=(0.5, 0), ncol=len(CLASS_COLORS),
+                      frameon=False, handletextpad=0.3, columnspacing=1.5)
 
 
 def save_class_key(font_size, colors=CLASS_COLORS, name="rule_classes"):
-    """A square per rule class in its `colors` colour, the bands' by default, saved as keys/<name>."""
-    _save_key([Patch(color=color, label=group) for group, color in colors.items()], font_size, name)
+    """A square per rule class in its `colors` colour, the squares' by default, saved as keys/<name>."""
+    with plt.rc_context(_fonts(font_size)):
+        handles = _class_handles(colors)
+    _save_key(handles, font_size, name)
 
 
 def _fresh_folder(save):
@@ -155,11 +168,6 @@ def _fov_map(ax, cells, colors, dot, scale_um, scale_font, colored=None):
 def fov_tags(n):
     """One colour per marked FOV, dark for the first, light for the last."""
     return [to_hex(color) for color in plt.cm.viridis(np.linspace(0, 0.9, n))]
-
-
-def pc_tags(n):
-    """Per component, `n` tag colours from one family of PC_TAG_MAPS, light for the low end, dark for the high."""
-    return [[to_hex(color) for color in plt.get_cmap(name)(np.linspace(0.4, 1, n))] for name in PC_TAG_MAPS]
 
 
 def stage_tags(stages, n):
@@ -597,7 +605,7 @@ def plot_rule_trend(title, blocks, font_size, cell=1.8, square=1.8, trend=3.5, n
     names above the first only and the title at the top left, over the rule names.
 
     blocks : dicts with 'found' and 'tested' (rule x group counts), 'kind', 'unit', 'units' (total per
-             group), and optionally 'fdr' (per rule) for stars and arrows, 'classes' (per rule) for bands
+             group), and optionally 'fdr' (per rule) for stars and arrows, 'classes' (per rule) for squares
              and 'lines' for two lines in place of one, as `_trend_block` takes them.
     cell, square, trend : a row's height, a group's width and a line plot's width, in inches.
     names  : the width kept for the rule names, in inches; with the same sizes, every figure has the same
@@ -625,11 +633,15 @@ def plot_rule_trend(title, blocks, font_size, cell=1.8, square=1.8, trend=3.5, n
                   f"{names + (edge - _names_left(named[0], named)) * trend:.1f}")
         for ax, block in zip(named, blocks):
             if "classes" in block:
-                _class_bands(ax, np.arange(len(block["found"])) + 0.5,
-                             block["classes"].reindex(block["found"].index), left=edge)
+                _class_squares(ax, np.arange(len(block["found"])) + 0.5,
+                               block["classes"].reindex(block["found"].index), aligned=named)
+        whole = fig.bbox
+        if any("classes" in block for block in blocks):
+            fig.draw_without_rendering()
+            whole = Bbox.union([whole, _class_key(fig).get_window_extent()])
     if save:
         name = title.replace(" | ", "_").replace(" ", "_")
-        _save_boxes(fig, {name: fig.bbox} | {f"{name}_{n}": sub.bbox for n, sub in enumerate(subs, 1)},
+        _save_boxes(fig, {name: whole} | {f"{name}_{n}": sub.bbox for n, sub in enumerate(subs, 1)},
                     _FIGURE_DIR / save)
     plt.show()
 
@@ -678,6 +690,33 @@ def plot_pca_pair(pcas, stage, width, font_size, marked={}, pair=(), line=None, 
     plt.show()
 
 
+def plot_explained(variances, width, font_size, save=None):
+    """Per PCA, the running total of the % of variance its PCs explain, a dot per PC with PC1 and PC2
+    named, side by side, each titled by its name.
+
+    variances : {name: % explained per PC}.
+    save      : a folder in summary_downloads, emptied of its PDFs, then given the PCAs together and
+                each on its own (explained_1, explained_2 …).
+    """
+    with plt.rc_context(_fonts(font_size)):
+        fig, axes, _ = _row(len(variances), width)
+        for ax, (name, variance) in zip(axes, variances.items()):
+            pcs, total = np.arange(1, len(variance) + 1), np.cumsum(variance)
+            ax.vlines(pcs, 0, total, color=PALE_GREY, lw=1, ls=(0, (4, 2)), zorder=0)
+            ax.plot(pcs, total, color=INK, lw=1.5, marker="o", markersize=6, clip_on=False)
+            for pc in (1, 2):
+                ax.annotate(f"PC{pc} {total[pc - 1]:.0f}%", (pc, total[pc - 1]), xytext=(12, -6),
+                            textcoords="offset points", ha="left", va="top")
+            ax.set(title=name, xlabel="PC", ylabel="cumulative % of variance explained", ylim=(0, 100),
+                   xlim=(0, len(pcs) + 1), xticks=[1, *range(10, len(pcs) + 1, 10)])
+            ax.grid(axis="y", color=GRID, lw=1)
+            ax.set_axisbelow(True)
+            ax.spines[["top", "right"]].set_visible(False)
+    if save:
+        _save_row(fig, axes, save, "explained")
+    plt.show()
+
+
 def _pca(ax, coords, variance, stage, marked={}, pair=(), line=None):
     colors, _ = _category_colors(coords[stage])
     at = coords.set_index("FOV")[["PC1", "PC2"]]
@@ -711,13 +750,14 @@ def save_group_key(colors, font_size, name, markers={}):
                for group, color in colors.items()], font_size, name)
 
 
-def plot_loadings(weights, rules, n, width, font_size, classes=None, kinds=None, save=None):
-    """Per component, a row of `weights` over `rules`, its `n` rules of lowest and `n` of highest
-    weight as bars, side by side, each in its rule's kind colour (with `kinds`) or else in that component's
-    `pc_tags` family, dark for positive and light for negative; above its two ends, the way those rules move FOVs on the PCA (PC1 left / right, PC2 down / up).
+def plot_loadings(weights, rules, n, ends, width, font_size, classes=None, kinds=None, share=False, save=None):
+    """Per component, side by side (one under the other with `share`), its `n` rules of lowest and `n` of highest weight in `weights` (over
+    `rules`), lowest at the bottom with a hairline between the two, each with its lift in the FOVs at either
+    end of the component (`draw_lift_ends`) and, with `share`, the % of FOVs it fired in (`draw_fired_share`).
 
-    classes : the class per rule, a band behind its name as in `plot_weights`; none when None.
-    kinds   : the kind per rule, its bar in that kind's colour and its name with its arrow; → when None.
+    ends    : per component, rules x ('low', 'high', 'share') as `rs.lift_ends` gives.
+    classes : the class per rule, a square beside its name as in `plot_weights`; none when None.
+    kinds   : the kind per rule, its name with its arrow; → when None.
 
     save : a folder in summary_downloads, emptied of its PDFs, then given the components together
            and each on its own (pc_1, pc_2 …).
@@ -728,36 +768,42 @@ def plot_loadings(weights, rules, n, width, font_size, classes=None, kinds=None,
     orders = [np.argsort(weight) for weight in weights]
     picks = [np.r_[order[:n], order[-n:]] if len(order) > 2 * n else order for order in orders]
     with plt.rc_context(_fonts(font_size)):
-        fig, axes = plt.subplots(1, len(weights), layout="constrained", figsize=(width, n + 1))
-        for number, (ax, weight, shown, (light, *_, dark)) in enumerate(zip(axes, weights, picks, pc_tags(2)), 1):
-            shades = np.where(weight[shown] > 0, dark, light)
-            ax.barh(names[shown], weight[shown],
-                    color=[KIND_COLORS.get(kinds.get(rule), shade) for rule, shade in zip(rules[shown], shades)])
-            ax.axvline(0, color=INK, lw=1)
-            ax.set(xlabel=f"PC{number} weight")
+        shape = (len(weights), 1) if share else (1, len(weights))
+        fig = plt.figure(layout="constrained", figsize=(width, (n + 1.5) * shape[0]))
+        parts = fig.subfigures(*shape, wspace=0.04, hspace=0.04, squeeze=False).ravel()
+        grids = [part.subplots(1, 1 + share, sharey=True, width_ratios=[1, 0.35][:1 + share], squeeze=False)[0]
+                 for part in parts]
+        for number, (grid, end, shown) in enumerate(zip(grids, ends, picks), 1):
             low, high = ("left", "right") if number == 1 else ("down", "up")
-            ax.text(0, 1, f"← PC{number} {low}", transform=ax.transAxes, ha="left", va="bottom")
-            ax.text(1, 1, f"PC{number} {high} →", transform=ax.transAxes, ha="right", va="bottom")
-            ax.xaxis.set_major_locator(MaxNLocator(3))
-            ax.tick_params(axis="y", length=0)
-            ax.spines[["top", "right", "left"]].set_visible(False)
-        _names_to_left(fig, axes)
+            draw_lift_ends(grid[0], end.loc[rules[shown]], f"PC{number} {low}", f"PC{number} {high}")
+            grid[0].set_yticks(range(len(shown)), names[shown])
+            if len(shown) == 2 * n:
+                grid[0].axhline(n - 0.5, color=GRID, lw=1)
+            if share:
+                draw_fired_share(grid[1], end.loc[rules[shown], "share"])
+        axes = [grid[0] for grid in grids]
+        _names_to_left(fig, axes, classed=classes is not None)
         for ax, shown in zip(axes, picks) if classes is not None else []:
-            _class_bands(ax, range(len(shown)), classes.reindex(rules[shown]), right=0)
+            _class_squares(ax, range(len(shown)), classes.reindex(rules[shown]))
+        if classes is not None:
+            _class_key(fig)
     if save:
-        _save_row(fig, axes, save, "pc")
+        _save_row(fig, parts, save, "pc")
     plt.show()
 
 
-def _names_to_left(fig, axes):
-    """The y labels of each of `axes` moved left of its widest one and aligned on their left; the layout then frozen."""
+def _names_to_left(fig, axes, classed=False):
+    """The y labels of each of `axes` moved left of its widest one and aligned on their left, in the room the
+    layout kept for them (and, with `classed`, for `_class_squares` left of them); the layout then frozen."""
+    for ax in axes:
+        ax.tick_params(axis="y", pad=6 + (CLASS_MARK + CLASS_GAP) * plt.rcParams["font.size"] * classed)
     fig.draw_without_rendering()
+    fig.set_layout_engine("none")
     for ax in axes:
         widest = max(label.get_window_extent().width for label in ax.get_yticklabels()) * 72 / fig.dpi
         ax.tick_params(axis="y", pad=widest + 6)
         plt.setp(ax.get_yticklabels(), ha="left")
     fig.draw_without_rendering()
-    fig.set_layout_engine("none")
 
 
 def plot_both_groups(runs, references, best_color, width, font_size, save=None):
@@ -818,7 +864,7 @@ def plot_rule_weights(weights, kinds, sides, width, font_size, classes=None, mor
     the blocks of `more` ([(name → weight, colour)]), each in its one colour.
 
     kinds   : the kind per rule.
-    classes : the class per rule, a band behind its name as in `plot_rule_trend`; none when None.
+    classes : the class per rule, a square beside its name as in `plot_rule_trend`; none when None.
     """
     names = {rule: rule_name(rule, kinds[rule]) for rule in weights.index}
     colors = {names[rule]: KIND_COLORS[kind] for rule, kind in kinds.items()}
@@ -834,7 +880,7 @@ def plot_weights(blocks, colors, sides, width, font_size, classes=None, row=0.5,
     (the two groups' names), to the left toward the first, named over the first block. `row` is a bar's
     height in inches.
 
-    classes : the class per name, a band behind it as in `plot_rule_trend`; none when None.
+    classes : the class per name, a square beside it as in `plot_rule_trend`; none when None.
     save    : a folder in summary_downloads, emptied of its PDFs, then given the bars, and with more than one
               block each on its own (weights_1, weights_2 …).
     """
@@ -855,11 +901,13 @@ def plot_weights(blocks, colors, sides, width, font_size, classes=None, row=0.5,
         at_zero = blended_transform_factory(axes[0].transData, axes[0].transAxes)
         axes[0].text(0, 1, f"← {sides[0]}  ", transform=at_zero, ha="right", va="bottom")
         axes[0].text(0, 1, f"  {sides[1]} →", transform=at_zero, ha="left", va="bottom")
-        _names_to_left(fig, axes)
+        _names_to_left(fig, axes, classed=classes is not None)
         for ax, block in zip(axes, blocks) if classes is not None else []:
-            banded = block.index.isin(classes.index)
-            if banded.any():
-                _class_bands(ax, np.flatnonzero(banded), classes.reindex(block.index[banded]), right=0)
+            classed = block.index.isin(classes.index)
+            if classed.any():
+                _class_squares(ax, np.flatnonzero(classed), classes.reindex(block.index[classed]))
+        if classes is not None:
+            _class_key(fig)
     if save and len(blocks) > 1:
         _save_row(fig, axes, save, "weights")
     elif save:

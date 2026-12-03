@@ -9,7 +9,8 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.patches import Patch, Rectangle
-from vis_helper import save_figure, _finish, _titled, _category_colors
+from vis_helper import (save_figure, _finish, _titled, _category_colors, bare_rows, draw_lift_ends,
+                        draw_fired_share, PC_LOW_END, PC_HIGH_END, ZERO)
 
 # Groups are a split, not a category: never the category palette. Blue against gold,
 # far enough apart to survive colour blindness.
@@ -31,30 +32,39 @@ _SOFT_DIVERGING = LinearSegmentedColormap.from_list("soft_diverging", [
 # 1. One PCA: how much each component carries, where the FOVs fall, what drives it
 # ---------------------------------------------------------------------------
 
-def plot_pca_scree(explained_variance, subtitle=None, save=None, scope=None):
-    """Bars = how much each component explains; red line = running total."""
+def plot_pca_scree(explained_variance, subtitle=None, save=None, scope=None, ax=None):
+    """Bars = how much each component explains; red line = running total. Into `ax` when given."""
     ev = np.asarray(explained_variance, dtype=float)
     names = [f"PC{i + 1}" for i in range(len(ev))]
 
-    fig, ax = plt.subplots(figsize=(10, 5))
+    own = ax is None
+    if own:
+        fig, ax = plt.subplots(figsize=(10, 5))
     ax.bar(names, ev, color="skyblue", edgecolor="black")
     ax.plot(names, np.cumsum(ev), color="red", marker="o", linestyle="-",
             label="running total")
-    for i, v in enumerate(ev):
+    many = len(ev) > 10
+    for i, v in enumerate([] if many else ev):
         ax.annotate(f"{v:.1f}%", (i, v), ha="center", va="bottom",
                     fontsize=8, xytext=(0, 2), textcoords="offset points")
+    if many:
+        ax.set_xticks([0, *range(9, len(ev), 10)])
 
-    fig.suptitle(_titled("PCA explained variance", scope), fontsize=14)
-    if subtitle:
-        ax.set_title(subtitle, fontsize=9, color="0.35")
+    if own:
+        fig.suptitle(_titled("PCA explained variance", scope), fontsize=14)
+        if subtitle:
+            ax.set_title(subtitle, fontsize=9, color="0.35")
+    else:
+        ax.set_title("explained variance", fontsize=11)
     ax.set_ylabel("explained variance (%)", fontsize=11)
     ax.set_xlabel("component", fontsize=11)
     ax.legend(frameon=False)
     ax.grid(axis="y", linestyle="--", alpha=0.7)
     ax.set_axisbelow(True)
     ax.spines[["top", "right"]].set_visible(False)
-    plt.tight_layout()
-    _finish(fig, save)
+    if own:
+        plt.tight_layout()
+        _finish(fig, save)
 
 
 _PC_BAR_COLORS = ["#4477aa", "#ee9944", "#88ccaa"]
@@ -318,50 +328,77 @@ def plot_pca_panel(rows, color_by, title=None, subtitle=None, save=None):
         if ax.get_legend():
             ax.get_legend().remove()
 
+    _top_titles(fig, title, subtitle)
+    _finish(fig, save)
+
+
+def plot_pca_with_explained(df_pca, explained_variance, color_by, subtitle=None, save=None, scope=None):
+    """The PCA beside how much each of its components explains, under one title."""
+    fig, (left, right) = plt.subplots(1, 2, figsize=(16, 5.8), width_ratios=[1.2, 1])
+    plot_pca_scatter(df_pca, explained_variance, color_by, ax=left)
+    plot_pca_scree(explained_variance, ax=right)
+    _top_titles(fig, _titled("PCA and explained variance", scope), subtitle)
+    _finish(fig, save)
+
+
+def _top_titles(fig, title, subtitle):
+    """`title` and, under it, the `subtitle` lines across the top of `fig`, its axes laid out below them."""
     # Offsets in inches, not figure fractions: a panel three rows tall is three times
     # the height, and a fraction would put the title three times further from the top.
     height = fig.get_size_inches()[1]
     lines = 0 if not subtitle else subtitle.count("\n") + 1
-    title_y = 1 - 0.20 / height
-    subtitle_y = 1 - 0.46 / height
-    strip = 1 - (0.52 + 0.20 * lines) / height
-
-    fig.tight_layout(rect=(0, 0, 1, strip))
-    fig.suptitle(title, fontsize=15, y=title_y, va="top")
+    fig.tight_layout(rect=(0, 0, 1, 1 - (0.52 + 0.20 * lines) / height))
+    fig.suptitle(title, fontsize=15, y=1 - 0.20 / height, va="top")
     if subtitle:
-        fig.text(0.5, subtitle_y, subtitle, ha="center", va="top",
+        fig.text(0.5, 1 - 0.46 / height, subtitle, ha="center", va="top",
                  fontsize=9.5, color="0.35", linespacing=1.6)
-    _finish(fig, save)
 
 
 def plot_pca_loadings(weights, feature_names, component_idx=0, subtitle=None,
-                      top_n=10, save=None, scope=None):
+                      top_n=10, save=None, scope=None, ends=None):
     """The rules pulling hardest on one component, both ways.
 
-    Green = rules that push a FOV to the positive side, salmon = to the negative
-    side. Reading both ends together tells you what that component means.
+    Dark (PC_HIGH_END) = rules that push a FOV to the high end of the component, light (PC_LOW_END) = to the low
+    end. Reading both ends together tells you what that component means.
+
+    ends : rules x ('low', 'high', optionally 'share'): lifts at the two ends of the component, drawn
+           beside the bars as in `draw_lift_ends`, and the share of FOVs each rule fired in, as in
+           `draw_fired_share`.
     """
     series = pd.Series(np.asarray(weights, dtype=float), index=list(feature_names))
     top = pd.concat([series.nlargest(top_n), series.nsmallest(top_n)]).sort_values()
     top = top[~top.index.duplicated()]             # a short list can overlap
 
-    colors = ["salmon" if v < 0 else "mediumseagreen" for v in top.to_numpy()]
+    height = max(4, len(top) * 0.42)
     # Near-square, so two of these sit side by side in the write-up and stay readable.
-    fig, ax = plt.subplots(figsize=(7, max(4, len(top) * 0.42)))
-    ax.barh(top.index.astype(str), top.to_numpy(), color=colors, edgecolor="black")
+    if ends is None:
+        fig, ax = plt.subplots(figsize=(7, height))
+    else:
+        share = "share" in ends
+        fig, (ax, side, *far) = plt.subplots(1, 3 if share else 2, sharey=True,
+                                             width_ratios=[1, 0.8, 0.4][:3 if share else 2],
+                                             figsize=(12.5 if share else 11, height))
+        n = component_idx + 1
+        draw_lift_ends(side, ends.loc[top.index], f"low PC{n} end", f"high PC{n} end")
+        _quiet(side)
+        if share:
+            draw_fired_share(far[0], ends.loc[top.index, "share"])
+    ax.barh(top.index.astype(str), top.to_numpy(), height=0.7,
+            color=np.where(top.to_numpy() < 0, PC_LOW_END, PC_HIGH_END))
 
-    fig.suptitle(_titled(f"Top rules for PC{component_idx + 1}", scope), fontsize=14)
-    if subtitle:
-        ax.set_title(subtitle, fontsize=9, color="0.35")
     ax.set_xlabel(f"weight in PC{component_idx + 1}", fontsize=11)
-    ax.set_ylabel("rule", fontsize=11)
-    ax.axvline(0, color="black", linewidth=1.2)
-    ax.grid(axis="x", linestyle="--", alpha=0.7)
-    ax.set_axisbelow(True)
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.tick_params(axis="y", labelsize=9)
-    plt.tight_layout()
+    ax.axvline(0, color=ZERO, linewidth=1)
+    _quiet(ax)
+    ax.tick_params(axis="y", labelsize=9.5)
+    _top_titles(fig, _titled(f"Top rules for PC{component_idx + 1}", scope), subtitle)
     _finish(fig, save)
+
+
+def _quiet(ax):
+    """A light x grid behind the marks, and no frame but the bottom edge."""
+    ax.grid(axis="x", color="0.92", lw=0.8)
+    ax.set_axisbelow(True)
+    bare_rows(ax)
 
 
 # ---------------------------------------------------------------------------
@@ -537,63 +574,50 @@ def _bare(ax, grid_axis="both"):
 
 
 def plot_threshold_sweep(table, organs, contrasts, save=None):
-    """Separation against how common a rule must be, one line per scope.
+    """Separation against how common a rule must be: a panel per contrast, side by side on one scale,
+    a line per scope in it.
 
     table     : thresholds (index, as shares) x scope names (columns)
-    organs    : {scope: organ} for the hue; a scope missing from it is drawn as context
-    contrasts : {scope: label} naming the stage contrast, which picks the line style
+    organs    : {scope: organ} for the hue and the name at the line's end; a scope missing from it
+                is drawn in CONTEXT_INK, unnamed
+    contrasts : {scope: label} the panel a scope is drawn in, titled by that label
 
-    Colour carries the organ and the dash carries the contrast, so five lines need two
-    hues rather than five. Every line is labelled at its own peak, which is the thing
-    the figure exists to show.
+    Each line's best threshold is ringed, with its value above it.
     """
     if table.empty:
         print("No data to plot.")
         return
 
-    x = table.index.to_numpy(dtype=float) * 100
-    styles = {label: style for label, style in
-              zip(dict.fromkeys(contrasts.values()), ["-", "--", ":"])}
+    x = np.arange(len(table.index))
+    panels = list(dict.fromkeys(contrasts[scope] for scope in table.columns))
+    fig, axes = plt.subplots(1, len(panels), figsize=(4.2 * len(panels), 4.8), sharey=True, squeeze=False)
 
-    fig, ax = plt.subplots(figsize=(9.5, 5.6))
-    ax.axhline(0, color="#8d8c85", lw=1.0, zorder=1)
+    for ax, panel in zip(axes.ravel(), panels):
+        ax.axhline(0, color="#8d8c85", lw=1.0, zorder=1)
+        for scope in [scope for scope in table.columns if contrasts[scope] == panel]:
+            y = table[scope].to_numpy(dtype=float)
+            organ = organs.get(scope)
+            color = ORGAN_HUES.get(organ, CONTEXT_INK)
+            ax.plot(x, y, color=color, lw=2.0, marker="o", markersize=6, markerfacecolor="white",
+                    markeredgewidth=1.6, zorder=3)
+            best = int(np.nanargmax(y))
+            ax.scatter([x[best]], [y[best]], s=100, facecolors="none", edgecolor=color,
+                       linewidth=2.0, zorder=5)
+            ax.annotate(f"{y[best]:+.2f}", (x[best], y[best]), xytext=(0, 10), textcoords="offset points",
+                        ha="center", fontsize=9, color=color, fontweight="bold", zorder=6)
+            ax.annotate(organ or "", (x[-1], y[-1]), xytext=(12, 0), textcoords="offset points",
+                        ha="left", va="center", fontsize=9.5, color=color)
+        ax.set_title(panel, fontsize=11, color="#252525")
+        ax.set_xticks(x, [f"{share * 100:g}%" for share in table.index])
+        ax.set_xlim(-0.4, len(x) + 0.6)
+        ax.margins(y=0.12)
+        _bare(ax, grid_axis="y")
 
-    for scope in table.columns:
-        y = table[scope].to_numpy(dtype=float)
-        organ = organs.get(scope)
-        color = ORGAN_HUES.get(organ, CONTEXT_INK)
-        ax.plot(x, y, styles.get(contrasts.get(scope), "-"), color=color,
-                lw=2.0, marker="o", markersize=6, markerfacecolor="white",
-                markeredgewidth=1.6, zorder=3)
-
-        # Name each line at its best threshold: that peak is the whole point. A peak at
-        # either end is labelled inwards, so the text stays on the page.
-        best = int(np.nanargmax(y))
-        side = "left" if best == 0 else ("right" if best == len(x) - 1 else "center")
-        nudge = {"left": 8, "right": -8, "center": 0}[side]
-        ax.annotate(f"{scope}   {y[best]:+.2f}", xy=(x[best], y[best]),
-                    xytext=(nudge, 11), textcoords="offset points", ha=side,
-                    fontsize=8.5, color=color, fontweight="bold", zorder=6)
-        ax.scatter([x[best]], [y[best]], s=100, facecolors="none", edgecolor=color,
-                   linewidth=2.0, zorder=5)
-
-    ax.set_xticks(x, [f"{v:g}%" for v in x])
-    ax.set_xlabel("a rule must fire in more than this share of the FOVs",
-                  fontsize=10, color=CONTEXT_INK)
-    ax.set_ylabel("separation", fontsize=10, color=CONTEXT_INK)
-    ax.set_title("Rare rules tell the organs apart, common rules tell the stages apart",
+    axes[0, 0].set_ylabel("separation", fontsize=10, color=CONTEXT_INK)
+    fig.supxlabel("a rule must fire in more than this share of the FOVs", fontsize=10, color=CONTEXT_INK)
+    fig.suptitle("Rare rules tell the organs apart, common rules tell the stages apart",
                  fontsize=12.5, color="#252525")
-
-    handles = [plt.Line2D([], [], color=ORGAN_HUES[organ], lw=2.2, label=organ)
-               for organ in ORGAN_HUES]
-    handles += [plt.Line2D([], [], color=CONTEXT_INK, lw=1.8, ls=style, label=label)
-                for label, style in styles.items()]
-    # Below the plot: the peak labels own the space inside it.
-    ax.legend(handles=handles, fontsize=8.5, frameon=False, ncol=5,
-              loc="lower center", bbox_to_anchor=(0.5, 0.005),
-              bbox_transform=fig.transFigure)
-    _bare(ax, grid_axis="y")
-    fig.tight_layout(rect=(0, 0.07, 1, 1))
+    fig.tight_layout()
     _finish(fig, save)
 
 

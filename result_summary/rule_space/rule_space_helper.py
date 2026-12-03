@@ -51,6 +51,7 @@ RULES_TO_EXCLUDE  = ()          # drop every rule naming one of these cell types
 SCORE_COL         = 'Pathological score'
 TOP_LOADINGS      = 8           # how many rules to name at each end of a component
 N_COLORED         = 2           # how many top cell types to colour a PCA by
+N_PCS             = 10          # how many components a PCA keeps; None keeps them all
 
 # The floor the mining used: a rule was only kept where a cell type reached this many
 # cells and this share of the FOV. Set it to match the run these rules came from - only
@@ -155,6 +156,7 @@ class Scope:
     model: PCA = field(repr=False)
     built_from: str = 'rules'         # or 'cell counts', or 'rules without X'
     min_fov: float = MIN_FOV_THRESHOLD  # the share this one was built with
+    lifts: pd.DataFrame | None = field(default=None, repr=False)  # FOVs x rules, empty where it did not fire
 
     @property
     def label(self):
@@ -271,8 +273,7 @@ def _settings(scope, color_by=None):
                          f"positive only: {'yes' if POSITIVE_ONLY else 'no'}",
                          f"self-rules: {'no' if NO_SELF else 'yes'}",
                          f"max cell types: {RULE_MAX_ITEMS}",
-                         f"rule in >{scope.min_fov:.0%} of FOVs",
-                         scope.label])
+                         f"rule in >{scope.min_fov:.0%} of FOVs"]) + f"\n{scope.label} | {_size(scope)}"
     if not color_by:
         return params
 
@@ -300,15 +301,16 @@ def run(data, stages=None, organs=None, prefix=None, colors=(), save=False,
     actually built with rather than whatever the setting holds when it is drawn.
     """
     min_fov = MIN_FOV_THRESHOLD if min_fov is None else min_fov
-    mat = _matrix(_filter(data, stages, organs, exclude, fovs), min_fov)
+    rules = _filter(data, stages, organs, exclude, fovs)
+    mat = _matrix(rules, min_fov)
     return _fit(mat, data, stages, organs, prefix, colors, save,
-                diagnostics=diagnostics, min_fov=min_fov)
+                diagnostics=diagnostics, min_fov=min_fov, lifts=_lift_table(rules, mat))
 
 
 def _fit(mat, data, stages, organs, prefix, colors, save, built_from='rules',
-         diagnostics=True, min_fov=None):
+         diagnostics=True, min_fov=None, lifts=None):
     """PCA on a ready matrix, then the scree, the colourings and the loadings."""
-    n = min(10, *mat.shape)
+    n = min(N_PCS or np.inf, *mat.shape)
     model = PCA(n_components=n).fit(mat)
 
     coords = pd.DataFrame(model.transform(mat), index=mat.index,
@@ -321,7 +323,7 @@ def _fit(mat, data, stages, organs, prefix, colors, save, built_from='rules',
     scope = Scope(prefix=prefix, stages=stages, organs=organs, matrix=mat,
                   coords=coords, variance=model.explained_variance_ratio_ * 100,
                   model=model, built_from=built_from,
-                  min_fov=MIN_FOV_THRESHOLD if min_fov is None else min_fov)
+                  min_fov=MIN_FOV_THRESHOLD if min_fov is None else min_fov, lifts=lifts)
     print(f"{scope.label}: {mat.shape[0]} FOVs x {mat.shape[1]} columns  |  "
           f"PC1 {scope.variance[0]:.1f}%  PC2 {scope.variance[1]:.1f}%")
 
@@ -335,10 +337,7 @@ def _fit(mat, data, stages, organs, prefix, colors, save, built_from='rules',
     if diagnostics:
         rsv.plot_pca_scree(scope.variance, subtitle=_settings(scope),
                           scope=scope.label, save=name('scree'))
-        for i in (0, 1):
-            rsv.plot_pca_loadings(model.components_[i], mat.columns, component_idx=i,
-                                 subtitle=_settings(scope), top_n=TOP_LOADINGS,
-                                 scope=scope.label, save=name(f'loadings_pc{i + 1}'))
+        loadings(scope, save=save and bool(prefix))
     return scope
 
 
@@ -417,13 +416,37 @@ def _tile_label(scope, color_by):
     return f"{scope.built_from} | separation {score:+.2f}"
 
 
-def loadings(scope, save=False):
-    """The rules pulling hardest on PC1 and on PC2, one figure each."""
+def loadings(scope, save=False, share=False):
+    """The rules pulling hardest on PC1 and on PC2, one figure each. Beside each rule, when the PCA was
+    built from rules: its average lift in the third of FOVs lowest on that PC and in the third highest,
+    and with `share` the % of FOVs it fired in."""
     for i in (0, 1):
+        ends = None if scope.lifts is None else lift_ends(scope, f"PC{i + 1}")
+        if ends is not None and not share:
+            ends = ends.drop(columns='share')
         rsv.plot_pca_loadings(scope.model.components_[i], scope.matrix.columns,
                               component_idx=i, subtitle=_settings(scope),
-                              top_n=TOP_LOADINGS, scope=scope.label,
+                              top_n=TOP_LOADINGS, scope=scope.label, ends=ends,
                               save=figure_name(f"{scope.prefix}_loadings_pc{i + 1}", save, min_fov=scope.min_fov))
+
+
+def _lift_table(rules, mat):
+    """FOVs x rules of the matrix, each cell that rule's lift in that FOV, empty where it did not fire."""
+    return (rules.drop_duplicates(['FOV', 'Clean_Rule'])
+                 .pivot(index='FOV', columns='Clean_Rule', values='Lift')
+                 .reindex(index=mat.index, columns=mat.columns))
+
+
+def lift_ends(scope, component):
+    """Per rule of a rules PCA, its average lift on the log scale (1 where it did not fire; a lift under
+    1/16, or 0, counted as 1/16) in the third of FOVs lowest on `component` ('low') and in the third
+    highest ('high'), and the share of FOVs it fired in ('share')."""
+    lifts = scope.lifts
+    place = scope.coords.set_index('FOV')[component].reindex(lifts.index)
+    logs = np.log2(lifts.fillna(1.0).clip(lower=1 / 16))
+    return pd.DataFrame({'low': 2 ** logs[place <= place.quantile(1 / 3)].mean(),
+                         'high': 2 ** logs[place >= place.quantile(2 / 3)].mean(),
+                         'share': lifts.notna().mean()})
 
 
 def spread_along(scope, component='PC1', num=5, weight=2):
@@ -843,20 +866,25 @@ def linked_cells(data, scope, min_rho=0.5):
     return list(strongest[strongest >= min_rho].index)
 
 
-def _print_size(scope):
+def _size(scope):
+    """'<n> FOVs × <n> rules' for this PCA, or cell types for a cell-count one."""
     unit = 'cell types' if scope.built_from.startswith('cell counts') else 'rules'
-    print(f"{scope.label}: {scope.matrix.shape[1]} {unit}, {scope.matrix.shape[0]} FOVs")
+    return f"{scope.matrix.shape[0]} FOVs × {scope.matrix.shape[1]} {unit}"
 
 
-def scatter(scope, color_by=None, save=False):
-    """Where the FOVs fall in this PCA - the picture to hold beside another one."""
+def _print_size(scope):
+    print(f"{scope.label}: {_size(scope)}")
+
+
+def scatter(scope, color_by=None, save=False, explained=False):
+    """Where the FOVs fall in this PCA - the picture to hold beside another one. With `explained`,
+    beside how much each of its components explains."""
     color_by = color_by or SCORE_COL
+    draw, what = (rsv.plot_pca_with_explained, "pca_explained") if explained else (rsv.plot_pca_scatter, "pca")
     _print_size(scope)
-    rsv.plot_pca_scatter(scope.coords, scope.variance, color_by=color_by, scope=scope.label,
-                        subtitle=_settings(scope, color_by),
-                        save=figure_name(
-                            f"{scope.prefix}_pca_{color_by.replace(' ', '_').lower()}",
-                            save, pca=True))
+    draw(scope.coords, scope.variance, color_by=color_by, scope=scope.label,
+         subtitle=_settings(scope, color_by),
+         save=figure_name(f"{scope.prefix}_{what}_{color_by.replace(' ', '_').lower()}", save, pca=True))
 
 
 def composition_pca(data, scope, exclude=()):

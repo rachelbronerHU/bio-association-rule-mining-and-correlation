@@ -609,20 +609,69 @@ def corner_colors(names):
     return {name: CORNER_COLORS[i % len(CORNER_COLORS)]
             for i, name in enumerate(ordered)}
 
-# The ink and furniture every figure shares, so the whole summary reads as one set.
+# The palette every figure shares, so the whole summary reads as one set: change a colour here only.
 INK = "#52514e"           # text that is not a title
 NEUTRAL = "#b8b7b1"       # measured, but not worth colouring in
 HAIRLINE = "#c3c2b7"      # cutoff lines
 ZERO = "#8d8c85"          # the line a value is read against
 GRID = "#e1e0d9"
-RISING = "#D03B3B"
-FALLING = "#2a78d6"
-ATTRACTION = "#2878D0"
-AVOIDANCE = "#E66A4E"
+PC_TINT = "#d4ebf3"       # the pale tint of the PC ends: what sits beside them for context
+WARM, COOL = "#CC5A3F", "#2F6DB5"   # the one opposing pair: terracotta, slate blue
+RISING, FALLING = WARM, COOL
+AVOIDANCE, ATTRACTION = WARM, COOL
 UP_ARROW = "#2E9E5B"
 DOWN_ARROW = "#8E5BB5"
 KIND_COLORS = {"attracts": ATTRACTION, "avoids": AVOIDANCE}
+PC_LOW_END, PC_HIGH_END = "#6CC0DC", "#0E5F7E"   # the two ends of a component: sky, petrol
+CLASS_COLORS = {
+    "Immune–Immune": "#A390DC",
+    "Immune–Epithel": "#924666",
+    "Immune–Stroma": "#389469",
+    "Tissue structure": "#E3B667",
+}
 ARROWS = {"attracts": " → ", "avoids": " ⊣ "}
+
+
+def bare_rows(ax):
+    """Rows read by their names alone: no frame but the bottom edge, and no ticks beside the names."""
+    ax.spines[["top", "right", "left"]].set_visible(False)
+    ax.tick_params(axis="y", length=0)
+
+
+def draw_lift_ends(ax, ends, low, high):
+    """Per row of `ends` (rules x 'low', 'high'), the rule's lift in the FOVs at the `low` end of a component
+    (a PC_LOW_END dot) and at its `high` end (a PC_HIGH_END one), joined by a line, on a log axis read
+    against 1. A lift under 1/16 (or 0) is drawn at 1/16. Sizes follow the current font size."""
+    lows, highs = np.log2(np.clip(ends[["low", "high"]].to_numpy(dtype=float), 1 / 16, None)).T
+    left, right = min(-1, lows.min(), highs.min()) - 0.3, max(1, lows.max(), highs.max()) + 0.3
+    rows, size = np.arange(len(ends)), 0.7 * plt.rcParams["font.size"]
+    ax.axvline(1, color=ZERO, lw=1, zorder=1)
+    ax.hlines(rows, 2 ** lows, 2 ** highs, color=PC_TINT, lw=size / 3, zorder=2)
+    ax.plot(2 ** lows, rows, "o", ms=size, color=PC_LOW_END, zorder=3, label=low)
+    ax.plot(2 ** highs, rows, "o", ms=size, color=PC_HIGH_END, zorder=4, label=high)
+    ticks = [2.0 ** k for k in range(int(np.ceil(left)), int(np.floor(right)) + 1)]
+    ax.set_xscale("log", base=2)
+    ax.set_xlim(2 ** left, 2 ** right)
+    ax.set_xticks(ticks, [f"{tick:g}" for tick in ticks])
+    ax.minorticks_off()
+    ax.set_xlabel("lift\n← avoids   attracts →")
+    ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1), ncol=2, frameon=False, borderaxespad=0.3,
+              handletextpad=0.1, columnspacing=1)
+    bare_rows(ax)
+
+
+def draw_fired_share(ax, share):
+    """Per row, the % of FOVs the rule fired in (`share`, 0 to 1), as a PC_TINT bar with its number at the end,
+    under the title 'FOVs with the rule'."""
+    percent = share.to_numpy(dtype=float) * 100
+    rows = np.arange(len(percent))
+    ax.barh(rows, percent, height=0.6, color=PC_TINT)
+    for row, value in zip(rows, percent):
+        ax.annotate(f"{value:.0f}%", (value, row), xytext=(3, 0), textcoords="offset points", va="center",
+                    color=INK, fontsize=0.8 * plt.rcParams["font.size"])
+    ax.set(xlim=(0, 100), xticks=[0, 50, 100], xlabel="% of FOVs")
+    ax.set_title("FOVs with the rule", fontsize=plt.rcParams["font.size"], color=INK)
+    bare_rows(ax)
 
 
 def rule_name(rule, kind="attracts"):

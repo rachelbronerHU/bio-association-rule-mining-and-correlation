@@ -623,6 +623,8 @@ UP_ARROW = "#2E9E5B"
 DOWN_ARROW = "#8E5BB5"
 KIND_COLORS = {"attracts": ATTRACTION, "avoids": AVOIDANCE}
 PC_LOW_END, PC_HIGH_END = "#6CC0DC", "#0E5F7E"   # the two ends of a component: sky, petrol
+HAS_RULE, NO_RULE = "#45A82C", "#E5484D"   # ✓ / ✗ beside an example FOV: apart from the stage green and red
+FOV_TAGS = ("#3D348B", "#A8A4E6")   # marked FOVs, first to last: indigo to periwinkle, apart from the stages
 CLASS_COLORS = {
     "Immune–Immune": "#A390DC",
     "Immune–Epithel": "#924666",

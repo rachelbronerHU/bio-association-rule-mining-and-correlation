@@ -4,34 +4,33 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.cm import ScalarMappable
-from matplotlib.colors import LinearSegmentedColormap, Normalize, to_hex, to_rgb
+from matplotlib.colors import LinearSegmentedColormap, to_hex, to_rgb
 from matplotlib.lines import Line2D
 from matplotlib.patches import Circle, FancyArrowPatch, Patch, Polygon, Rectangle
 from matplotlib.ticker import MaxNLocator
 from matplotlib.transforms import Bbox, blended_transform_factory, offset_copy
 
 from vis_helper import (_category_colors, _cell_handles, save_figure, rule_name, draw_lift_ends,
-                        draw_fired_share, INK, GRID, ZERO, UP_ARROW, DOWN_ARROW, KIND_COLORS, CLASS_COLORS)
+                        draw_fired_share, INK, GRID, ZERO, UP_ARROW, DOWN_ARROW, KIND_COLORS, CLASS_COLORS, FOV_TAGS, HAS_RULE, NO_RULE)
 
 _FIGURE_DIR = Path(__file__).resolve().parent / "summary_downloads"
 _KEY_DIR = _FIGURE_DIR / "keys"
 PANEL_INCHES = 2.5
 
 EDGE_LAYER = {"avoids": 1, "attracts": 2}
-PREVALENCE, PREVALENCE_CMAP = Normalize(0, 100), "YlOrRd"
 EDGE_HEADS = {"attracts": "-|>,head_length=0.6,head_width=0.4", "avoids": "-[,widthB=0.6,lengthB=0"}
 FADED = 0.2
+WEAKEST = 0.5      # the |log2 lift| a network line is never drawn thinner than
+LONE = 0.3         # the dot area of a cell type with no rule, as a share of the others'
 BACKDROP, BACKDROP_SIZE = "#f0efeb", 0.5
 PALE, PALE_GREY = 0.3, "#c9c8c2"
-TREND_GAP = 0.4
 TESTED_GAP = 0.8
 EDGE = 0.35
 RULE_SIZE = 2.5
-ARROW_ROW = 0.3
 RESPONSE_TAGS = ["#7B5EA7", "#E0A21B"]   # responder, non-responder: apart from the stage tags
 TIME_TAGS = ["#8FD3DA", "#1B9AAA"]       # <30, >100 days after transplantation
 KEY_ROW = 0.3
+MARK_ROW = 0.3
 STRIPE = 0.25
 CLASS_MARK, CLASS_GAP = 0.6, 0.3   # the class square beside a rule name and its gap to the name, in font sizes
 
@@ -166,8 +165,14 @@ def _fov_map(ax, cells, colors, dot, scale_um, scale_font, colored=None):
 
 
 def fov_tags(n):
-    """One colour per marked FOV, dark for the first, light for the last."""
-    return [to_hex(color) for color in plt.cm.viridis(np.linspace(0, 0.9, n))]
+    """One colour per marked FOV, from the first of FOV_TAGS (dark) for the first to the last (light)."""
+    return [to_hex(color) for color in LinearSegmentedColormap.from_list("fovs", FOV_TAGS)(np.linspace(0, 1, n))]
+
+
+def stage_colors(stages):
+    """Each of `stages` (one per FOV) in its stage's PCA colour."""
+    colors, _ = _category_colors(stages)
+    return [to_hex(colors[stage]) for stage in stages]
 
 
 def stage_tags(stages, n):
@@ -181,31 +186,6 @@ def _tag(ax, color):
     """A filled triangle in the top left corner, the FOV's tag colour."""
     ax.add_patch(Polygon([(0, 1), (0.15, 1), (0, 0.85)], closed=True, color=color, lw=0,
                          transform=ax.transAxes, clip_on=False, zorder=4))
-
-
-def _side_arrow(ax, colors, found, upright=False):
-    """A left-to-right band from the first of `colors` to the last, with a dot in each at its ends: a wedge
-    widening toward the one side that has the rule (`found`, per side), an even bar when both have it;
-    nothing otherwise. With `upright`, top to bottom between the middles of two stacked rows."""
-    ax.set(**({"xlim": (-1, 1), "ylim": (0, 1)} if upright else {"xlim": (0, 1), "ylim": (-1, 1)}))
-    ax.axis("off")
-    if len(found) != 2 or not any(found):
-        return
-    ends, start, stop = ((0.25, 0.75), 0.29, 0.71) if upright else ((0.02, 0.98), 0.06, 0.94)
-    place = (lambda x, y: (y, 1 - x)) if upright else (lambda x, y: (x, y))
-    if all(found):
-        shape = [(start, -0.25), (stop, -0.25), (stop, 0.25), (start, 0.25)]
-    else:
-        right = [(start, -0.08), (stop, -0.35), (stop, 0.35), (start, 0.08)]
-        shape = right if found[1] else [(1 - x, y) for x, y in right]
-    band = Polygon([place(x, y) for x, y in shape], closed=True, facecolor="none", lw=0)
-    ax.add_patch(band)
-    gradient = np.linspace(0, 1, 256)
-    ax.imshow(gradient[:, None] if upright else gradient[None, :],
-              cmap=LinearSegmentedColormap.from_list("sides", colors),
-              extent=(-1, 1, 1 - stop, 1 - start) if upright else (start, stop, -1, 1), aspect="auto", clip_path=band)
-    ax.scatter(*zip(*[place(end, 0) for end in ends]), s=(0.8 * plt.rcParams["font.size"]) ** 2, c=colors,
-               linewidths=0)
 
 
 def _row(n, width, gap_after=None):
@@ -332,16 +312,17 @@ def _circle_order(nodes, pairs):
     return order
 
 
-def _network(ax, rules, colors, node, line, strongest, shown=None):
-    """One FOV's rules on a circle of cell types: centre to neighbour, → attracts, ⊣ avoids,
-    thicker for a stronger |log2 lift|. A rule of a type with itself is a small loop.
-    With `shown` (centre, neighbour), the other rules are faded behind it."""
-    nodes = set(rules["center"]) | set(rules["neighbor"])
+def _network(ax, rules, colors, node, line, strongest, shown=None, types=()):
+    """One FOV's rules on a circle of cell types: centre to neighbour, → attracts, ⊣ avoids, thicker for a
+    stronger |log2 lift| (never thinner than WEAKEST). A rule of a type with itself is a small loop. The
+    types of its rules sit evenly around the circle, and `types` without a rule in the gaps between them,
+    LONE the size. With `shown` (centre, neighbour), the other rules are faded behind it."""
+    named = set(rules["center"]) | set(rules["neighbor"])
     pairs = {tuple(sorted(pair)) for pair in zip(rules["center"], rules["neighbor"]) if pair[0] != pair[1]}
-    order = _circle_order(nodes, list(pairs))
+    order = _spread(_circle_order(named, list(pairs)), sorted(set(types) - named))
     angles = np.pi / 2 - 2 * np.pi * np.arange(len(order)) / max(len(order), 1)
     xy = dict(zip(order, np.c_[np.cos(angles), np.sin(angles)]))
-    strength = np.log2(rules["Lift"].clip(lower=2.0 ** -strongest)).abs().clip(upper=strongest)
+    strength = np.log2(rules["Lift"].clip(lower=2.0 ** -strongest)).abs().clip(WEAKEST, strongest)
     for rule, lw in zip(rules.itertuples(), line * strength):
         color, layer = KIND_COLORS[rule.Kind], EDGE_LAYER[rule.Kind]
         alpha, layer = (FADED, 0) if shown and (rule.center, rule.neighbor) != shown else (1, layer)
@@ -354,10 +335,18 @@ def _network(ax, rules, colors, node, line, strongest, shown=None):
                                          shrinkA=node ** 0.5, shrinkB=node ** 0.5, color=color, lw=lw,
                                          alpha=alpha, zorder=layer))
     if order:
-        ax.scatter(*np.array([xy[cell] for cell in order]).T, s=node, linewidths=0, zorder=3,
-                   c=[colors[cell] for cell in order])
+        ax.scatter(*np.array([xy[cell] for cell in order]).T, linewidths=0, zorder=3,
+                   s=[node if cell in named else LONE * node for cell in order], c=[colors[cell] for cell in order])
     ax.set(xticks=[], yticks=[], aspect="equal", xlim=(-1.25, 1.25), ylim=(-1.25, 1.25))
     ax.spines[:].set_visible(False)
+
+
+def _spread(spaced, rest):
+    """`spaced` evenly around a circle, `rest` in order in the places between them."""
+    total = len(spaced) + len(rest)
+    places = {round(i * total / len(spaced)): cell for i, cell in enumerate(spaced)} if spaced else {}
+    rest = iter(rest)
+    return [places[at] if at in places else next(rest) for at in range(total)]
 
 
 def save_edge_key(font_size, line=1.5, strongest=3):
@@ -377,10 +366,17 @@ def save_edge_key(font_size, line=1.5, strongest=3):
     plt.show()
 
 
-def plot_rule_networks(rules, fovs, cell_colors, width, font_size, node=150, line=1.5, strongest=3,
+def _fov_types(cells, fov, colors):
+    """The cell types of `fov` in `cells` that have a colour in `colors`."""
+    types = cells.loc[cells["fov"].eq(fov), "cell type"].dropna().astype(str).unique()
+    return [cell for cell in types if cell in colors]
+
+
+def plot_rule_networks(rules, fovs, cell_colors, width, font_size, cells=None, node=150, line=1.5, strongest=3,
                        gap_after=None, tags=None, save=None):
-    """A row of rule networks, one per FOV, drawn by `_network`; the nodes of each are ordered
-    on their circle so as few lines cross as can be found.
+    """A row of rule networks, one per FOV, drawn by `_network`, each with every cell type of its FOV in
+    `cells` as a node (only those of its rules when None); the nodes of each are ordered on their circle so
+    as few lines cross as can be found.
 
     rules     : one row per rule, with 'FOV', 'center', 'neighbor', 'Kind' and 'Lift'.
     node      : node dot area; line : line width per unit of |log2 lift|, which stops at `strongest`;
@@ -395,7 +391,8 @@ def plot_rule_networks(rules, fovs, cell_colors, width, font_size, node=150, lin
         fig, axes, scale = _row(len(fovs), width, gap_after)
         node, line = node * scale ** 2, line * scale
         for n, (fov, ax) in enumerate(zip(fovs, axes)):
-            _network(ax, rules[rules["FOV"].eq(fov)], cell_colors, node, line, strongest)
+            _network(ax, rules[rules["FOV"].eq(fov)], cell_colors, node, line, strongest,
+                     types=() if cells is None else _fov_types(cells, fov, cell_colors))
             if tags:
                 _tag(ax, tags[n])
     if save:
@@ -443,23 +440,33 @@ def _rule_key(ax, rule, colors, under=False):
 
 
 def _pair_grid(n, sides, width, vertical):
-    """A figure with a row of `n` square axes per side, `sides` rows (columns when `vertical`), an arrow
-    axes ARROW_ROW of one wide left of all rows (ARROW_ROW high under all columns when `vertical`), and one
-    key axes across all sides, after them a square wide, or under the arrow KEY_ROW of one high when
-    `vertical`; `width` long plus the arrow; the rows of axes, the key, the arrow, and how much larger a
-    panel is than PANEL_INCHES."""
+    """A figure with a row of `n` square axes per side, `sides` rows (columns when `vertical`), a mark axes
+    per side MARK_ROW of one wide left of its row (MARK_ROW high under its column when `vertical`), and one
+    key axes across all sides, after them a square wide, or under the marks KEY_ROW of one high when
+    `vertical`; `width` long plus the marks; the rows of axes, the marks, the key, and how much larger a panel
+    is than PANEL_INCHES."""
     side = width / (n + 1)
     if vertical:
-        fig = plt.figure(layout="constrained", figsize=(sides * side, (n + ARROW_ROW + KEY_ROW) * side))
-        grid = fig.add_gridspec(n + 2, sides, height_ratios=[1] * n + [ARROW_ROW, KEY_ROW])
-        key, arrow = grid[n + 1, :], grid[n, :]
+        fig = plt.figure(layout="constrained", figsize=(sides * side, (n + MARK_ROW + KEY_ROW) * side))
+        grid = fig.add_gridspec(n + 2, sides, height_ratios=[1] * n + [MARK_ROW, KEY_ROW])
+        key, marks = grid[n + 1, :], [grid[n, row] for row in range(sides)]
     else:
-        fig = plt.figure(layout="constrained", figsize=(width + ARROW_ROW * side, sides * side))
-        grid = fig.add_gridspec(sides, n + 2, width_ratios=[ARROW_ROW] + [1] * (n + 1))
-        key, arrow = grid[:, n + 1], grid[:, 0]
+        fig = plt.figure(layout="constrained", figsize=(width + MARK_ROW * side, sides * side))
+        grid = fig.add_gridspec(sides, n + 2, width_ratios=[MARK_ROW] + [1] * (n + 1))
+        key, marks = grid[:, n + 1], [grid[row, 0] for row in range(sides)]
     rows = [[fig.add_subplot(grid[(at, row) if vertical else (row, at + 1)]) for at in range(n)]
             for row in range(sides)]
-    return fig, rows, fig.add_subplot(key), fig.add_subplot(arrow), side / PANEL_INCHES
+    return fig, rows, [fig.add_subplot(mark) for mark in marks], fig.add_subplot(key), side / PANEL_INCHES
+
+
+def _found_mark(ax, found):
+    """A ✓ in a HAS_RULE ring when `found`, else a ✗ in a NO_RULE ring, in the middle of `ax`."""
+    size, color = plt.rcParams["font.size"], HAS_RULE if found else NO_RULE
+    ax.plot(0, 0, "o", ms=1.7 * size, mfc="none", mec=color, mew=0.12 * size)
+    ax.text(0, 0, "✓" if found else "✕", color=color, fontsize=size, fontweight="bold", ha="center",
+            va="center_baseline")
+    ax.set(xlim=(-1, 1), ylim=(-1, 1))
+    ax.axis("off")
 
 
 def plot_rule_examples(cells, examples, rules, cell_colors, key, width, font_size, network=True, dot=10,
@@ -468,9 +475,8 @@ def plot_rule_examples(cells, examples, rules, cell_colors, key, width, font_siz
     its map with only the rule's two cell types in colour, its rule map by `_rule_map`, with `network` its
     rule network with the rule in front; and one key of the rule map by `_rule_key` beside all rows
     (one line under them when `vertical`); a `scale_um` bar on every map when given;
-    drawn as in `plot_fov_maps` and `plot_rule_networks`; left of the rows (under the columns when
-    `vertical`), `_side_arrow` from the first FOV's tag colour to the last's, pointing at the side the rule
-    belongs to.
+    drawn as in `plot_fov_maps` and `plot_rule_networks`; left of each row (under each column when
+    `vertical`), a ✓ where that FOV has the rule and a ✗ where it does not (`_found_mark`).
 
     examples : {name: ((centre, neighbour), kind, [(FOV, score, tag colour, has the rule), ...])}, the
                score as `rule_examples_helper.rule_scores` gives it, the tag in the corner of the FOV's maps.
@@ -486,22 +492,22 @@ def plot_rule_examples(cells, examples, rules, cell_colors, key, width, font_siz
         if notes:
             print(notes[name])
         with plt.rc_context(_fonts(font_size)):
-            fig, rows, key_ax, arrow_ax, scale = _pair_grid(3 + network, len(sides), width, vertical)
-            for axes, (fov, score, tag, found) in zip(rows, sides):
+            fig, rows, marks, key_ax, scale = _pair_grid(3 + network, len(sides), width, vertical)
+            for axes, mark, (fov, score, tag, found) in zip(rows, marks, sides):
+                _found_mark(mark, found)
                 shown = cells[cells["fov"].eq(fov)]
                 _fov_map(axes[0], shown, cell_colors, dot * scale ** 2, scale_um, None)
                 _fov_map(axes[1], shown, cell_colors, dot * scale ** 2, scale_um, None, colored=rule)
                 _rule_map(axes[2], shown, score, cell_colors, dot * scale ** 2, scale_um)
                 if network:
                     _network(axes[3], rules[rules["FOV"].eq(fov)], cell_colors, node * scale ** 2,
-                             line * scale, strongest, shown=rule)
+                             line * scale, strongest, shown=rule, types=_fov_types(cells, fov, cell_colors))
                 for ax in axes[:3]:
                     _tag(ax, tag)
             _rule_key(key_ax, rule, cell_colors, under=vertical)
-            _side_arrow(arrow_ax, [tag for *_, tag, _ in sides], [found for *_, found in sides], upright=not vertical)
             rows[0][0].set_title(rule_name(rule, kind), loc="left", color=KIND_COLORS[kind])
         if save:
-            _save_parts(fig, [ax for axes in rows for ax in axes] + [key_ax, arrow_ax], folder, name, name)
+            _save_parts(fig, [ax for axes in rows for ax in axes] + [key_ax, *marks], folder, name, name)
         plt.show()
     if save:
         save_cell_key(key, cell_colors, font_size, save)
@@ -541,29 +547,28 @@ def _count_rows(ax, counts, color, heights=None, rising=None, unit="", ends=Fals
     ax.spines[:].set_visible(False)
 
 
-def _trend_width(groups, square, trend):
-    """Width of a trend block in inches: two line plots, the squares, TREND_GAP inches left of them and
-    TESTED_GAP right of them."""
-    return 2 * trend + groups * square + TREND_GAP + TESTED_GAP
+def _trend_width(trend):
+    """Width of a trend block in inches: two line plots, TESTED_GAP apart."""
+    return 2 * trend + TESTED_GAP
 
 
-def _trend_block(sub, found, tested, fdr, kind, cell, square, trend, header, left, names=True, units=None,
-                 unit=None, lines=None):
-    """The share of testable units with each rule per group, as a line and as squares, and the testable
-    units per group; with `fdr`, its stars and an up or down arrow from the first group to the last; with
-    `names`, the slanted group names above, each with its total from `units` when given; with `unit` (the
-    unit's name), a header over each line plot. `cell` is a row's height, `square` a group's width, `trend` a
-    line plot's width, `header` the space above the rules and `left` the space kept for the rule names, in
-    inches. Returns the axes of the rule names.
+def _trend_block(sub, found, tested, fdr, kind, cell, trend, header, left, names=True, units=None, unit=None,
+                 lines=None):
+    """The share of testable units with each rule per group as a line, with its first and last values; with
+    `fdr`, an up or down arrow from the first group to the last and its stars; beside it, the share of all
+    units per group (`units`, the counts when None) that are testable, as a line; with `names`, the slanted
+    group names above the first line, and above the second each with its total from `units` when given;
+    with `unit` (the unit's name), a title over each line, both as high. `cell` is a row's height, `trend` a line plot's width, `header` the
+    space above the rules and `left` the space kept for the rule names, in inches. Returns the axes of the
+    rule names.
 
     lines : {label: (first stage, last stage, rule x group shares)}; drawn in place of the one line and its
             arrow, in the kind's colour on one scale per rule, the first and last point in their stage's
             colour, the second line's labels under its points."""
     rows, groups = found.shape
-    width = left + _trend_width(groups, square, trend)
-    box = lambda x, size: sub.add_axes([(left + x) / width, 0, size / width, rows * cell / (rows * cell + header)])
-    ax_found, ax_share = box(0, trend), box(trend + TREND_GAP, groups * square)
-    ax_tested = box(trend + groups * square + TREND_GAP + TESTED_GAP, trend)
+    width = left + _trend_width(trend)
+    box = lambda x: sub.add_axes([(left + x) / width, 0, trend / width, rows * cell / (rows * cell + header)])
+    ax_found, ax_tested = box(0), box(trend + TESTED_GAP)
     share = 100 * found / tested
     if lines:
         lines = [(first, last, line.reindex(found.index)) for first, last, line in lines.values()]
@@ -578,56 +583,60 @@ def _trend_block(sub, found, tested, fdr, kind, cell, square, trend, header, lef
         _count_rows(ax_found, share, KIND_COLORS[kind], rising=rising, unit="%", ends=True)
     ax_found.set_yticks(np.arange(rows) + 0.5, [rule_name(rule, kind) for rule in found.index])
     ax_found.tick_params(length=0)
-    ax_share.imshow(share, cmap=PREVALENCE_CMAP, norm=PREVALENCE, aspect="auto",
-                    extent=(-0.5, groups - 0.5, rows, 0))
-    for row in range(1, rows):
-        ax_share.axhline(row, color="white", lw=4)
-    for column in range(1, groups):
-        ax_share.axvline(column - 0.5, color="white", lw=4)
-    labels = share.columns.astype(str)
-    if units is not None:
-        labels = [f"{group} (n={units[column]})" for group, column in zip(labels, share.columns)]
-    ax_share.set_xticks(range(groups), labels, rotation=45, ha="left", rotation_mode="anchor")
-    ax_share.set_yticks(np.arange(rows) + 0.5, [] if fdr is None else fdr.map(stars))
-    ax_share.tick_params(length=0, top=True, labeltop=names, bottom=False, labelbottom=False,
-                         left=False, labelleft=False, right=True, labelright=True)
-    ax_share.spines[:].set_visible(False)
-    _count_rows(ax_tested, tested, ZERO)
+    across = blended_transform_factory(ax_found.transAxes, ax_found.transData)
+    for row, mark in enumerate([] if fdr is None else fdr.map(stars)):
+        ax_found.annotate(mark, (1, row + 0.5), xycoords=across, xytext=(6, 0), textcoords="offset points",
+                          va="center")
+    testable = tested if units is None else 100 * tested / [units[column] for column in tested.columns]
+    _count_rows(ax_tested, testable, ZERO, unit="" if units is None else "%", ends=units is not None)
+    if names:
+        labels = list(found.columns.astype(str))
+        totals = labels if units is None else [f"{group} (n={units[column]})"
+                                               for group, column in zip(labels, found.columns)]
+        for ax, ticks in ((ax_found, labels), (ax_tested, totals)):
+            ax.set_xticks(range(groups), ticks, rotation=45, ha="left", rotation_mode="anchor")
+            ax.tick_params(axis="x", length=0, top=True, labeltop=True, bottom=False, labelbottom=False)
     if unit and names:
-        for ax, label in [(ax_found, f"{unit[0].upper()}{unit[1:]}s with rule"), (ax_tested, f"Testable {unit}s")]:
-            ax.set_title(label, loc="left", fontsize="medium")
+        _level_titles([ax.set_title(text, loc="left", fontsize="medium")
+                       for ax, text in ((ax_found, f"{unit}s with the rule"), (ax_tested, f"Testable {unit}s"))])
     return ax_found
 
 
-def plot_rule_trend(title, blocks, font_size, cell=1.8, square=1.8, trend=3.5, names=4.5, extra_text=False,
-                    save=None):
+def _level_titles(titles):
+    """Each of `titles` (left axes titles) moved up to the height of the highest."""
+    titles[0].get_figure(root=True).draw_without_rendering()
+    top = max(title.get_window_extent().y0 for title in titles)
+    for title in titles:
+        rise = (top - title.get_window_extent().y0) / title.axes.bbox.height
+        title.axes.set_title(title.get_text(), loc="left", fontsize="medium", y=title.get_position()[1] + rise)
+
+
+def plot_rule_trend(title, blocks, font_size, cell=1.8, trend=3.5, names=4.5, column_titles=False, save=None):
     """One figure: blocks of rules across groups, one under the other, drawn by `_trend_block`, the group
-    names above the first only and the title at the top left, over the rule names.
+    names above the first only and the title at the left, over the rule names, just above the group names.
 
     blocks : dicts with 'found' and 'tested' (rule x group counts), 'kind', 'unit', 'units' (total per
              group), and optionally 'fdr' (per rule) for stars and arrows, 'classes' (per rule) for squares
              and 'lines' for two lines in place of one, as `_trend_block` takes them.
-    cell, square, trend : a row's height, a group's width and a line plot's width, in inches.
+    cell, trend : a row's height and a line plot's width, in inches.
     names  : the width kept for the rule names, in inches; with the same sizes, every figure has the same
              width and its columns in the same place. Prints the width needed when a name does not fit.
-    extra_text : also a header over each line plot.
+    column_titles : a title over each line plot of the first block, e.g. 'FOVs with the rule'.
     save   : a folder in summary_downloads, given the whole figure, named after its title, and each of its
              blocks on its own (<name>_1, <name>_2 …), the first with the title.
     """
     longest = max(len(str(group)) for group in blocks[0]["found"].columns) + 8 * ("units" in blocks[0])
-    header = (1.5 + 0.4 * longest) * font_size / 72
+    header = (3.3 + 0.4 * longest) * font_size / 72
     headers = [header] + [font_size / 72] * (len(blocks) - 1)
     heights = [len(block["found"]) * cell + h for block, h in zip(blocks, headers)]
     edge = (EDGE - names) / trend
     with plt.rc_context(_fonts(font_size)):
-        fig = plt.figure(figsize=(names + _trend_width(blocks[0]["found"].shape[1], square, trend), sum(heights)))
+        fig = plt.figure(figsize=(names + _trend_width(trend), sum(heights)))
         subs = fig.subfigures(len(heights), 1, height_ratios=heights, squeeze=False)[:, 0]
         named = [_trend_block(sub, block["found"], block["tested"], block.get("fdr"), block["kind"], cell,
-                              square, trend, h, names, names=n == 0, units=block.get("units"),
-                              unit=block.get("unit") if extra_text else None, lines=block.get("lines"))
+                              trend, h, names, names=n == 0, units=block.get("units"),
+                              unit=block.get("unit") if column_titles else None, lines=block.get("lines"))
                  for n, (sub, block, h) in enumerate(zip(subs, blocks, headers))]
-        named[0].annotate(title, (edge, 1), xycoords="axes fraction", xytext=(0, 2.2 * font_size),
-                          textcoords="offset points", ha="left", va="bottom", fontsize=1.2 * font_size)
         if _names_left(named[0], named) < edge:
             print(f"{title}: a rule name is wider than names={names}; use "
                   f"{names + (edge - _names_left(named[0], named)) * trend:.1f}")
@@ -635,24 +644,19 @@ def plot_rule_trend(title, blocks, font_size, cell=1.8, square=1.8, trend=3.5, n
             if "classes" in block:
                 _class_squares(ax, np.arange(len(block["found"])) + 0.5,
                                block["classes"].reindex(block["found"].index), aligned=named)
-        whole = fig.bbox
-        if any("classes" in block for block in blocks):
-            fig.draw_without_rendering()
-            whole = Bbox.union([whole, _class_key(fig).get_window_extent()])
+        labels = max(ax.get_tightbbox().y1 for ax in subs[0].axes) / fig.bbox.height
+        heading = named[0].annotate(title, (edge, labels), xycoords=("axes fraction", "figure fraction"),
+                                    xytext=(0, 0.5 * font_size), textcoords="offset points", ha="left",
+                                    va="bottom", fontsize=1.2 * font_size)
+        keys = [_class_key(fig)] if any("classes" in block for block in blocks) else []
+        fig.draw_without_rendering()
+        top = heading.get_window_extent().y1
+        whole = Bbox.union([Bbox([[0, 0], [fig.bbox.x1, top]]), *[key.get_window_extent() for key in keys]])
     if save:
         name = title.replace(" | ", "_").replace(" ", "_")
-        _save_boxes(fig, {name: whole} | {f"{name}_{n}": sub.bbox for n, sub in enumerate(subs, 1)},
-                    _FIGURE_DIR / save)
-    plt.show()
-
-
-def save_prevalence_key(unit, font_size):
-    """The colour scale of `plot_rule_trend`, as % of testable `unit`s, saved as keys/prevalence_<unit>."""
-    with plt.rc_context(_fonts(font_size)):
-        key, ax = plt.subplots(figsize=(6, 0.4))
-        key.colorbar(ScalarMappable(PREVALENCE, PREVALENCE_CMAP), cax=ax, orientation="horizontal",
-                     label=f"% of testable {unit}s")
-        save_figure(key, f"prevalence_{unit}", figure_dir=_KEY_DIR)
+        first = Bbox([[0, subs[0].bbox.y0], [fig.bbox.x1, top]])
+        _save_boxes(fig, {name: whole, f"{name}_1": first}
+                    | {f"{name}_{n}": sub.bbox for n, sub in enumerate(subs[1:], 2)}, _FIGURE_DIR / save)
     plt.show()
 
 

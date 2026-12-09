@@ -573,14 +573,16 @@ def _bare(ax, grid_axis="both"):
     ax.tick_params(colors=CONTEXT_INK, labelsize=9)
 
 
-def plot_threshold_sweep(table, organs, contrasts, save=None):
+def plot_threshold_sweep(table, organs, contrasts, title, ylim=None, save=None):
     """Separation against how common a rule must be: a panel per contrast, side by side on one scale,
     a line per scope in it.
 
-    table     : thresholds (index, as shares) x scope names (columns)
+    table     : threshold labels (index, used as the tick text) x scope names (columns)
     organs    : {scope: organ} for the hue and the name at the line's end; a scope missing from it
                 is drawn in CONTEXT_INK, unnamed
     contrasts : {scope: label} the panel a scope is drawn in, titled by that label
+    title     : the figure's headline
+    ylim      : (low, high) the values to make room for, so separate figures share one scale
 
     Each line's best threshold is ringed, with its value above it.
     """
@@ -608,15 +610,17 @@ def plot_threshold_sweep(table, organs, contrasts, save=None):
             ax.annotate(organ or "", (x[-1], y[-1]), xytext=(12, 0), textcoords="offset points",
                         ha="left", va="center", fontsize=9.5, color=color)
         ax.set_title(panel, fontsize=11, color="#252525")
-        ax.set_xticks(x, [f"{share * 100:g}%" for share in table.index])
+        ax.set_xticks(x, table.index)
         ax.set_xlim(-0.4, len(x) + 0.6)
         ax.margins(y=0.12)
         _bare(ax, grid_axis="y")
 
+    if ylim is not None:
+        pad = 0.12 * (ylim[1] - ylim[0])
+        axes[0, 0].set_ylim(ylim[0] - pad, ylim[1] + pad)
     axes[0, 0].set_ylabel("separation", fontsize=10, color=CONTEXT_INK)
     fig.supxlabel("a rule must fire in more than this share of the FOVs", fontsize=10, color=CONTEXT_INK)
-    fig.suptitle("Rare rules tell the organs apart, common rules tell the stages apart",
-                 fontsize=12.5, color="#252525")
+    fig.suptitle(title, fontsize=12.5, color="#252525")
     fig.tight_layout()
     _finish(fig, save)
 

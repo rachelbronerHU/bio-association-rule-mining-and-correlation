@@ -11,7 +11,7 @@ A prediction is a dict:
     negative : optional, with value None; the "-" side, every other value left out
     controls : optional; True keeps the control patients
     only_patients_with_muscle_and_epithelium : Azulay et al.'s filter for their NRM model
-    without_muscle_rules : drop every rule that names Muscle
+    without_muscle : drop Muscle: every rule that names it, and its cells from cell composition
 """
 import os
 import re
@@ -148,9 +148,16 @@ def patients_of(prediction, cells, fovs):
 
 def rules_for(prediction, rules):
     """The rules this prediction uses: all of them, or none that name Muscle."""
-    if not prediction["without_muscle_rules"]:
+    if not prediction["without_muscle"]:
         return rules
     return rules[~rules["Rule"].str.contains("'Muscle_")]
+
+
+def cells_for(prediction, cells):
+    """The cells this prediction uses: all of them, or none of type Muscle."""
+    if not prediction["without_muscle"]:
+        return cells
+    return cells[cells["cell type"] != "Muscle"]
 
 
 def labels(fovs, unit):
@@ -208,18 +215,22 @@ def paneth_table(cells, fovs, unit):
 def all_tables(rules, cells, fovs, unit):
     """((rule set, feature, min patients), table) for every setting in the grid. The first
     are references with no rules: cell composition, each severity score alone (not with
-    controls, which have no score), and the Paneth share."""
+    controls, which have no score), and the Paneth share. The "all sizes" rule sets only
+    when some rule is bigger than pairwise; otherwise they would repeat the pairwise ones."""
     unit = UNIT_COLUMNS[unit]
     rules = rules[rules["FOV"].isin(fovs["FOV"])]
+    sizes = dh.n_items(rules)
+    rule_sets = {name: (kinds, pairwise) for name, (kinds, pairwise) in RULE_SETS.items()
+                 if pairwise or (sizes > dh.PAIRWISE_ITEMS).any()}
     yield (COMPOSITION, "", np.nan), composition_table(cells, fovs, unit)
     for column in SEVERITY if fovs["Biopsy_ID"].notna().all() else []:
         yield (f"{column} only", "", np.nan), severity_table(fovs, unit, column)
     yield (PANETH, "", np.nan), paneth_table(cells, fovs, unit)
     for (name, (kinds, pairwise)), feature, share in itertools.product(
-            RULE_SETS.items(), FEATURES, MIN_PATIENTS):
+            rule_sets.items(), FEATURES, MIN_PATIENTS):
         chosen = rules["Kind"].isin(kinds)
         if pairwise:
-            chosen &= dh.n_items(rules) == dh.PAIRWISE_ITEMS
+            chosen &= sizes == dh.PAIRWISE_ITEMS
         yield (name, feature, share), rule_table(rules[chosen], fovs, unit, feature, share)
 
 
@@ -273,10 +284,10 @@ def run_one(table, is_positive, patient_of, model):
 
 def name_of(prediction):
     """e.g. cortico_response, or cause_of_death_nrm_muscle with a value and the filter,
-    or cortico_response_no_muscle_rules.
+    or cortico_response_no_muscle.
     Safe for a file name: '<30' becomes 'under30', '>100' becomes 'over100'."""
     muscle = "muscle" if prediction["only_patients_with_muscle_and_epithelium"] else None
-    no_muscle = "no_muscle_rules" if prediction["without_muscle_rules"] else None
+    no_muscle = "no_muscle" if prediction["without_muscle"] else None
     parts = (prediction["target"], prediction["value"], muscle, no_muscle)
     name = "_".join(str(part) for part in parts if part is not None).lower()
     name = name.replace("<", "under").replace(">", "over")
@@ -350,7 +361,12 @@ def p_value(results, column):
 
 def saved_runs(predictions, units):
     """Every saved run of these predictions and units in one table, with the prediction's
-    name in a column."""
+    name in a column. A prediction missing any unit is left out, and named."""
+    saved = [prediction for prediction in predictions
+             if all(os.path.exists(output_path(prediction, "runs", unit)) for unit in units)]
+    left_out = [name_of(prediction) for prediction in predictions if prediction not in saved]
+    if left_out:
+        print(f"Not all units saved, left out: {', '.join(left_out)}")
     return pd.concat([pd.read_csv(output_path(prediction, "runs", unit))
                       .assign(prediction=name_of(prediction))
-                      for prediction in predictions for unit in units], ignore_index=True)
+                      for prediction in saved for unit in units], ignore_index=True)

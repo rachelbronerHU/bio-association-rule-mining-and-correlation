@@ -21,24 +21,24 @@ import prediction_search as ps
 import prediction_vis as pv
 
 CORTICO = dict(target="Cortico Response", value=None, positive="Responder",
-               only_patients_with_muscle_and_epithelium=False, without_muscle_rules=False)
+               only_patients_with_muscle_and_epithelium=False, without_muscle=False)
 NRM = dict(target="Cause of death", value="NRM", positive=None,
-           only_patients_with_muscle_and_epithelium=False, without_muscle_rules=False)
+           only_patients_with_muscle_and_epithelium=False, without_muscle=False)
 SURVIVAL = dict(target="Survival at follow-up", value=None, positive="Survived",
-                only_patients_with_muscle_and_epithelium=False, without_muscle_rules=False)
+                only_patients_with_muscle_and_epithelium=False, without_muscle=False)
 EARLY = dict(target="Days after Transplant grouped", value="<30", positive=None,
-             only_patients_with_muscle_and_epithelium=False, without_muscle_rules=False)
+             only_patients_with_muscle_and_epithelium=False, without_muscle=False)
 LATE = dict(target="Days after Transplant grouped", value=">100", positive=None,
-            only_patients_with_muscle_and_epithelium=False, without_muscle_rules=False)
+            only_patients_with_muscle_and_epithelium=False, without_muscle=False)
 DIAGNOSIS = dict(target="Diagnosis", value=None, positive="AML",
-                 only_patients_with_muscle_and_epithelium=False, without_muscle_rules=False)
+                 only_patients_with_muscle_and_epithelium=False, without_muscle=False)
 STAGE = dict(target="Pathological score", value=None, positive="Severe", negative="Control",
-             controls=True, only_patients_with_muscle_and_epithelium=False, without_muscle_rules=False)
+             controls=True, only_patients_with_muscle_and_epithelium=False, without_muscle=False)
 CLINICAL_STAGE = {**STAGE, "target": "Clinical score"}
 
 VERSIONS = [{},
             {"only_patients_with_muscle_and_epithelium": True},
-            {"without_muscle_rules": True}]
+            {"without_muscle": True}]
 PREDICTIONS = [{**prediction, **version}
                for prediction in (CORTICO, NRM, SURVIVAL, EARLY, LATE, DIAGNOSIS, STAGE, CLINICAL_STAGE)
                for version in VERSIONS]
@@ -63,7 +63,7 @@ def all_jobs(cells, fovs, rules):
             is_positive, patient_of = ps.labels(patients, unit)
             before = len(jobs)
             for (rule_set, feature, share), table in ps.all_tables(
-                    ps.rules_for(prediction, rules), cells, patients, unit):
+                    ps.rules_for(prediction, rules), ps.cells_for(prediction, cells), patients, unit):
                 for model in ps.MODELS:
                     about = dict(organ=ps.ORGAN, target=prediction["target"],
                                  positive=positive, negative=negative, unit=unit,
@@ -131,7 +131,7 @@ def save_composition_weights(cells, fovs):
         for unit in UNITS:
             runs = pd.read_csv(ps.output_path(prediction, "runs", unit))
             is_positive, _ = ps.labels(patients, unit)
-            table = ps.composition_table(cells, patients, ps.UNIT_COLUMNS[unit])
+            table = ps.composition_table(ps.cells_for(prediction, cells), patients, ps.UNIT_COLUMNS[unit])
             weights = {row: ps.weights_of(table, is_positive, runs.loc[row, "model"])
                        for row in ps.composition_runs(runs).values()}
             ps.save_composition_weights(prediction, unit, runs, weights)

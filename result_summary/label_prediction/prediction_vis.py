@@ -48,7 +48,7 @@ SHORT = {                          # prediction name: a column header
 }
 
 
-VERSION_LABELS = {"_muscle": "with muscle", "_no_muscle_rules": "without Muscle rules"}
+VERSION_LABELS = {"_no_muscle": "without Muscle", "_muscle": "with muscle"}  # "_no_muscle" first: it also ends in "_muscle"
 
 
 def say(name, words=QUESTIONS):
@@ -238,7 +238,7 @@ def plot_min_patients(runs, names, model, feature, unit="patient", save=None):
     """One panel per prediction of `names`: a row per rule set, a column per minimum share of
     patients; each cell the % right of `model` on `feature`, with how many rules it was given."""
     runs = runs[(runs["model"] == model) & (runs["feature"] == feature) & (runs["unit"] == unit)]
-    settings = list(ps.RULE_SETS)
+    settings = [name for name in ps.RULE_SETS if name in runs["rule_set"].values]
 
     with plt.rc_context(vh.PANEL_FONTS):
         fig, axes = plt.subplots(len(names), 1, sharex=True,

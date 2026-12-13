@@ -17,14 +17,14 @@ DEBUG_FOVS_PER_GROUP = 10
 # How much a neighbour counts, and how cells are grouped. Everything else is identical.
 # Override per-run via: WEIGHTING=binary METHOD=KNN_R python run_association_mining.py
 WEIGHTING = Weighting(_os.environ.get("WEIGHTING", Weighting.WEIGHTED.value))
-METHOD = Method(_os.environ.get("METHOD", Method.CN.value))
+METHOD = Method(_os.environ.get("METHOD", Method.KNN_R.value))
 
 MAX_ITEMS_PER_RULE = int(_os.environ.get("MAX_ITEMS_PER_RULE", 4))
 WORKERS = None if DEBUG else _os.cpu_count()   # None runs in this process
 
 # Cell types whose labels stay put while shuffling, so the tissue keeps its structure.
 # An exact name matches that label only. "Epithelial*" matches anything starting with it.
-LABELS_KEPT_FIXED = tuple(_parse_list_env("LABELS_KEPT_FIXED", ["Epithelial"]))
+LABELS_KEPT_FIXED = tuple(_parse_list_env("LABELS_KEPT_FIXED", ["Epithelial", "Muscle"]))
 
 # Path Configuration
 DATA_DIR = 'data/'
@@ -50,6 +50,7 @@ SETTINGS = Settings(
     weighting=WEIGHTING,
     method=METHOD,
     radius=25.0,
+    k_neighbors=24,
     min_support=0.01,
     min_lift=1.2,
     max_items_per_rule=MAX_ITEMS_PER_RULE,

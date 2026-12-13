@@ -269,11 +269,14 @@ def _settings(scope, color_by=None):
     Top line: what the figure shows. Second line: the settings that built it, so a plot
     on its own says which run it came from.
     """
-    params = " | ".join([f"metric: {METRIC}",
-                         f"positive only: {'yes' if POSITIVE_ONLY else 'no'}",
-                         f"self-rules: {'no' if NO_SELF else 'yes'}",
-                         f"max cell types: {RULE_MAX_ITEMS}",
-                         f"rule in >{scope.min_fov:.0%} of FOVs"]) + f"\n{scope.label} | {_size(scope)}"
+    if scope.built_from.startswith('cell counts'):
+        params = f"cell fractions | no standardisation\n{scope.label} | {_size(scope)}"
+    else:
+        params = " | ".join([f"metric: {METRIC}",
+                             f"positive only: {'yes' if POSITIVE_ONLY else 'no'}",
+                             f"self-rules: {'no' if NO_SELF else 'yes'}",
+                             f"max cell types: {RULE_MAX_ITEMS}",
+                             f"rule in >{scope.min_fov:.0%} of FOVs"]) + f"\n{scope.label} | {_size(scope)}"
     if not color_by:
         return params
 
@@ -417,16 +420,22 @@ def _tile_label(scope, color_by):
 
 
 def loadings(scope, save=False, share=False):
-    """The rules pulling hardest on PC1 and on PC2, one figure each. Beside each rule, when the PCA was
+    """The features pulling hardest on PC1 and on PC2, one figure each. Beside each rule, when the PCA was
     built from rules: its average lift in the third of FOVs lowest on that PC and in the third highest,
     and with `share` the % of FOVs it fired in."""
+    composition = scope.built_from.startswith('cell counts')
+    feature_label = 'cell types' if composition else 'rules'
     for i in (0, 1):
-        ends = None if scope.lifts is None else lift_ends(scope, f"PC{i + 1}")
+        ends = None
+        if composition:
+            ends = composition_ends(scope, f"PC{i + 1}")
+        elif scope.lifts is not None:
+            ends = lift_ends(scope, f"PC{i + 1}")
         if ends is not None and not share:
             ends = ends.drop(columns='share')
         rsv.plot_pca_loadings(scope.model.components_[i], scope.matrix.columns,
                               component_idx=i, subtitle=_settings(scope),
-                              top_n=TOP_LOADINGS, scope=scope.label, ends=ends,
+                              top_n=TOP_LOADINGS, scope=scope.label, ends=ends, feature_label=feature_label,
                               save=figure_name(f"{scope.prefix}_loadings_pc{i + 1}", save, min_fov=scope.min_fov))
 
 
@@ -447,6 +456,15 @@ def lift_ends(scope, component):
     return pd.DataFrame({'low': 2 ** logs[place <= place.quantile(1 / 3)].mean(),
                          'high': 2 ** logs[place >= place.quantile(2 / 3)].mean(),
                          'share': lifts.notna().mean()})
+
+
+def composition_ends(scope, component):
+    """Mean cell fractions in the low/high PC thirds and the share of FOVs with each type."""
+    fractions = scope.matrix
+    place = scope.coords.set_index('FOV')[component].reindex(fractions.index)
+    return pd.DataFrame({'low': fractions[place <= place.quantile(1 / 3)].mean(),
+                         'high': fractions[place >= place.quantile(2 / 3)].mean(),
+                         'share': fractions.gt(0).mean()})
 
 
 def spread_along(scope, component='PC1', num=5, weight=2):

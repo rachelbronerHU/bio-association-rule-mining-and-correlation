@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.patches import Patch, Rectangle
 from vis_helper import (save_figure, _finish, _titled, _category_colors, bare_rows, draw_lift_ends,
-                        draw_fired_share, PC_LOW_END, PC_HIGH_END, ZERO)
+                        draw_fired_share, PC_LOW_END, PC_HIGH_END, PC_TINT, ZERO)
 
 # Groups are a split, not a category: never the category palette. Blue against gold,
 # far enough apart to survive colour blindness.
@@ -355,8 +355,8 @@ def _top_titles(fig, title, subtitle):
 
 
 def plot_pca_loadings(weights, feature_names, component_idx=0, subtitle=None,
-                      top_n=10, save=None, scope=None, ends=None):
-    """The rules pulling hardest on one component, both ways.
+                      top_n=10, save=None, scope=None, ends=None, feature_label="rules"):
+    """The features pulling hardest on one component, both ways.
 
     Dark (PC_HIGH_END) = rules that push a FOV to the high end of the component, light (PC_LOW_END) = to the low
     end. Reading both ends together tells you what that component means.
@@ -379,10 +379,13 @@ def plot_pca_loadings(weights, feature_names, component_idx=0, subtitle=None,
                                              width_ratios=[1, 0.8, 0.4][:3 if share else 2],
                                              figsize=(12.5 if share else 11, height))
         n = component_idx + 1
-        draw_lift_ends(side, ends.loc[top.index], f"low PC{n} end", f"high PC{n} end")
+        draw_ends = _draw_fraction_ends if feature_label == "cell types" else draw_lift_ends
+        draw_ends(side, ends.loc[top.index], f"low PC{n} end", f"high PC{n} end")
         _quiet(side)
         if share:
             draw_fired_share(far[0], ends.loc[top.index, "share"])
+            if feature_label == "cell types":
+                far[0].set_title("FOVs with this cell type", fontsize=plt.rcParams["font.size"])
     ax.barh(top.index.astype(str), top.to_numpy(), height=0.7,
             color=np.where(top.to_numpy() < 0, PC_LOW_END, PC_HIGH_END))
 
@@ -390,8 +393,21 @@ def plot_pca_loadings(weights, feature_names, component_idx=0, subtitle=None,
     ax.axvline(0, color=ZERO, linewidth=1)
     _quiet(ax)
     ax.tick_params(axis="y", labelsize=9.5)
-    _top_titles(fig, _titled(f"Top rules for PC{component_idx + 1}", scope), subtitle)
+    _top_titles(fig, _titled(f"Top {feature_label} for PC{component_idx + 1}", scope), subtitle)
     _finish(fig, save)
+
+
+def _draw_fraction_ends(ax, ends, low, high):
+    """The rule plot's paired dots, using mean cell percentages on a linear axis."""
+    values = ends[["low", "high"]].to_numpy(dtype=float) * 100
+    rows, size = np.arange(len(ends)), 0.7 * plt.rcParams["font.size"]
+    ax.hlines(rows, values[:, 0], values[:, 1], color=PC_TINT, lw=size / 3, zorder=2)
+    for column, color, label in ((0, PC_LOW_END, low), (1, PC_HIGH_END, high)):
+        ax.plot(values[:, column], rows, "o", ms=size, color=color, label=label, zorder=3)
+    ax.set(xlim=(0, max(1, values.max() * 1.15)), xlabel="mean cell fraction (%)")
+    ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1), ncol=2, frameon=False,
+              borderaxespad=0.3, handletextpad=0.1, columnspacing=1)
+    bare_rows(ax)
 
 
 def _quiet(ax):

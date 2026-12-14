@@ -8,8 +8,12 @@ import numpy as np
 import pandas as pd
 
 from constants import (
+    COSMX_TO_MIBI,
+    COSMX_UM_PER_PX,
+    DATASET,
     DEBUG,
     DEBUG_FOVS_PER_GROUP,
+    IBD_COSMX_DIR_PATH,
     LABELS_KEPT_FIXED,
     MAX_INDIVIDUAL_FDR,
     METHOD,
@@ -106,6 +110,33 @@ def load_data():
 
     return df_final, df_biopsy, df_fovs
 
+
+def load_mibi_gut():
+    """The MIBI gut (GVHD) cells, and a function that adds each FOV's biopsy metadata to rules."""
+    df, df_biopsy, df_fovs = load_data()
+    return df, lambda rules: _enrich_with_metadata(rules, df_biopsy, df_fovs)
+
+
+def load_ibd_cosmx():
+    """The CosMx IBD cells in microns with MIBI cell-type names, and a function that adds
+    each FOV's sample and condition to rules."""
+    cells = pd.read_parquet(os.path.join(os.getcwd(), IBD_COSMX_DIR_PATH, "cells.parquet"))
+    cells["fov"] = cells["sample"] + "_" + cells["fov"].astype(str)
+    cells["cell_type"] = cells["cell_type"].replace(COSMX_TO_MIBI)
+    cells[["x", "y"]] *= COSMX_UM_PER_PX
+
+    unnamed = cells["cell_type"].isna().sum()
+    cells = cells.dropna(subset=["cell_type"])
+    logger.info(f"Data loaded: {len(cells)} cells in {cells['fov'].nunique()} FOVs "
+                f"({unnamed} cells without a cell type left out).")
+
+    fovs = cells[["fov", "sample", "condition"]].drop_duplicates().rename(columns={"fov": "FOV"})
+    return cells[["fov", "cell_type", "x", "y"]], lambda rules: rules.merge(fovs, on="FOV", how="left")
+
+
+LOADERS = {"MIBIGutCsv": load_mibi_gut, "IBD_CosMx": load_ibd_cosmx}
+
+
 def get_samples_to_process(df):
     all_samples = df[ID_COL].unique()
     if not DEBUG:
@@ -191,7 +222,7 @@ def _as_text(items):
     return str([str(item) for item in items])
 
 
-def save_results(rules, df_biopsy, df_fovs, suffix):
+def save_results(rules, add_metadata, suffix):
     """Save a library table with all columns and the existing CSV names and metadata."""
     logger.info(f"Saving Results ({suffix})...")
     df_flat = rules.copy()
@@ -213,7 +244,7 @@ def save_results(rules, df_biopsy, df_fovs, suffix):
     })
 
     # Delegate Metadata Enrichment
-    df_merged = _enrich_with_metadata(df_flat, df_biopsy, df_fovs)
+    df_merged = add_metadata(df_flat)
 
     filename = f"{RESULTS_DATA_DIR}/results_{suffix}.csv"
     df_merged.to_csv(filename, index=False)
@@ -247,7 +278,7 @@ def run_pipeline():
 
     start_time = time.time()
 
-    df, df_biopsy, df_fovs = load_data()
+    df, add_metadata = LOADERS[DATASET]()
     chosen = set(get_samples_to_process(df))
     samples = [
         (fov, sub[["x", "y"]].values, sub["cell_type"].values)
@@ -276,7 +307,7 @@ def run_pipeline():
             getattr(result, table).assign(sample_id=result.sample_id)
             for result in report.results
         ], ignore_index=True)
-        save_results(frame, df_biopsy, df_fovs, suffix=suffix)
+        save_results(frame, add_metadata, suffix=suffix)
 
     elapsed = time.time() - start_time
     h, rem = divmod(int(elapsed), 3600)

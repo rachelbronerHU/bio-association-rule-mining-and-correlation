@@ -26,6 +26,7 @@ These settings can be overridden per run without editing the file:
 
 | override | what it sets |
 | --- | --- |
+| `DATASET=MIBIGutCsv\|IBD_CosMx` | which data to mine, by its folder in `data/`; other than `MIBIGutCsv`, runs go to `<DATASET>_<run name>` |
 | `WEIGHTING=weighted\|binary` | how much a neighbour counts (distance decay, or presence) |
 | `METHOD=CN\|KNN_R` | how cells are grouped into patches |
 | `MAX_ITEMS_PER_RULE=2` | longest rule to build |

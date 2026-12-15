@@ -1,6 +1,6 @@
-"""Run the predictions below: every setting x model, for every unit, all on every CPU core.
+"""Run configured rule features and references for each prediction and unit, in parallel.
 
-Each run predicts every patient from a model trained on all the other patients. Each
+Each run predicts biopsies/FOVs from other people, holding out all biopsies per person. Each
 prediction and unit gets its own runs, weights and plot files in output/, saved as soon
 as its last run finishes.
 
@@ -21,28 +21,28 @@ import prediction_search as ps
 import prediction_vis as pv
 
 CORTICO = dict(target="Cortico Response", value=None, positive="Responder",
-               only_patients_with_muscle_and_epithelium=False, without_muscle=False)
+               only_biopsies_with_muscle_and_epithelium=False, without_muscle=False)
 NRM = dict(target="Cause of death", value="NRM", positive=None,
-           only_patients_with_muscle_and_epithelium=False, without_muscle=False)
+           only_biopsies_with_muscle_and_epithelium=False, without_muscle=False)
 SURVIVAL = dict(target="Survival at follow-up", value=None, positive="Survived",
-                only_patients_with_muscle_and_epithelium=False, without_muscle=False)
+                only_biopsies_with_muscle_and_epithelium=False, without_muscle=False)
 EARLY = dict(target="Days after Transplant grouped", value="<30", positive=None,
-             only_patients_with_muscle_and_epithelium=False, without_muscle=False)
+             only_biopsies_with_muscle_and_epithelium=False, without_muscle=False)
 LATE = dict(target="Days after Transplant grouped", value=">100", positive=None,
-            only_patients_with_muscle_and_epithelium=False, without_muscle=False)
+            only_biopsies_with_muscle_and_epithelium=False, without_muscle=False)
 DIAGNOSIS = dict(target="Diagnosis", value=None, positive="AML",
-                 only_patients_with_muscle_and_epithelium=False, without_muscle=False)
+                 only_biopsies_with_muscle_and_epithelium=False, without_muscle=False)
 STAGE = dict(target="Pathological score", value=None, positive="Severe", negative="Control",
-             controls=True, only_patients_with_muscle_and_epithelium=False, without_muscle=False)
+             controls=True, only_biopsies_with_muscle_and_epithelium=False, without_muscle=False)
 CLINICAL_STAGE = {**STAGE, "target": "Clinical score"}
 
 VERSIONS = [{},
-            {"only_patients_with_muscle_and_epithelium": True},
+            {"only_biopsies_with_muscle_and_epithelium": True},
             {"without_muscle": True}]
 PREDICTIONS = [{**prediction, **version}
                for prediction in (CORTICO, NRM, SURVIVAL, EARLY, LATE, DIAGNOSIS, STAGE, CLINICAL_STAGE)
                for version in VERSIONS]
-UNITS = ["patient", "FOV"]
+UNITS = ["biopsy", "FOV"]
 
 
 def log(message, pid=None):
@@ -51,25 +51,25 @@ def log(message, pid=None):
 
 
 def all_jobs(cells, fovs, rules):
-    """(what the run is, what it needs) for every prediction x unit x setting x model."""
+    """Configured rule and reference jobs for every prediction and counting unit."""
     jobs = []
     for prediction in PREDICTIONS:
-        patients = ps.patients_of(prediction, cells, fovs)
-        positive, negative = patients["positive"].iloc[0], patients["negative"].iloc[0]
-        sides = patients.groupby("Biopsy")["side"].first()
+        biopsies = ps.biopsies_of(prediction, cells, fovs)
+        positive, negative = biopsies["positive"].iloc[0], biopsies["negative"].iloc[0]
+        sides = biopsies.groupby("Biopsy")["side"].first()
         log(f"--- {ps.name_of(prediction)}: {int(sides.sum())} {positive}, "
-            f"{int((sides == 0).sum())} {negative} patients ---")
+            f"{int((sides == 0).sum())} {negative} biopsies ---")
         for unit in UNITS:
-            is_positive, patient_of = ps.labels(patients, unit)
+            is_positive, person_of = ps.labels(biopsies, unit)
             before = len(jobs)
-            for (rule_set, feature, share), table in ps.all_tables(
-                    ps.rules_for(prediction, rules), ps.cells_for(prediction, cells), patients, unit):
+            for (rule_set, feature, share), table, rule_input in ps.all_tables(
+                    ps.rules_for(prediction, rules), ps.cells_for(prediction, cells), biopsies, unit):
                 for model in ps.MODELS:
                     about = dict(organ=ps.ORGAN, target=prediction["target"],
                                  positive=positive, negative=negative, unit=unit,
-                                 rule_set=rule_set, feature=feature, min_patients=share,
+                                 rule_set=rule_set, feature=feature, min_biopsies=share,
                                  model=model, n_features=table.shape[1])
-                    jobs.append(((prediction, about), (table, is_positive, patient_of, model)))
+                    jobs.append(((prediction, about), (table, is_positive, person_of, model, rule_input)))
             log(f"[{ps.name_of(prediction)} | {unit}] built {len(jobs) - before} runs")
     return jobs
 
@@ -111,12 +111,12 @@ def run_all(jobs):
         results[i] = result
         group = group_of(jobs[i])
         about, scores = jobs[i][0][1], result[0]
-        share = "" if pd.isna(about["min_patients"]) else about["min_patients"]
+        share = "" if pd.isna(about["min_biopsies"]) else about["min_biopsies"]
         log(f"[{group[0]} | {group[1]}] [{done:>4}/{len(jobs)}]  {about['rule_set']:34} "
             f"{about['feature']:16} {share:>4} {about['model']:26} {about['n_features']:>6} "
             f"features  {scores['balanced_accuracy']:5.1f}%  ({about['positive']} "
-            f"{scores['positive_right']:3.0f}%, {about['negative']} "
-            f"{scores['negative_right']:3.0f}%)  AUC {scores['auc']:3.0f}", pid)
+            f"{scores['positive_correct']}/{scores['n_positive']}, {about['negative']} "
+            f"{scores['negative_correct']}/{scores['n_negative']})  AUC {scores['auc']:3.0f}", pid)
         left[group] -= 1
         if left[group] == 0:
             log(f"[{group[0]} | {group[1]}] all runs done, saving")
@@ -127,11 +127,11 @@ def save_composition_weights(cells, fovs):
     """The cell composition weights of every prediction and unit, fitted again for the runs
     ps.composition_runs picks from the saved runs CSV."""
     for prediction in PREDICTIONS:
-        patients = ps.patients_of(prediction, cells, fovs)
+        biopsies = ps.biopsies_of(prediction, cells, fovs)
         for unit in UNITS:
             runs = pd.read_csv(ps.output_path(prediction, "runs", unit))
-            is_positive, _ = ps.labels(patients, unit)
-            table = ps.composition_table(ps.cells_for(prediction, cells), patients, ps.UNIT_COLUMNS[unit])
+            is_positive, _ = ps.labels(biopsies, unit)
+            table = ps.composition_table(ps.cells_for(prediction, cells), biopsies, ps.UNIT_COLUMNS[unit])
             weights = {row: ps.weights_of(table, is_positive, runs.loc[row, "model"])
                        for row in ps.composition_runs(runs).values()}
             ps.save_composition_weights(prediction, unit, runs, weights)

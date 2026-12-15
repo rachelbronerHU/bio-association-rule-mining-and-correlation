@@ -13,8 +13,7 @@ sys.path.insert(0, os.path.dirname(ps.HERE))
 import data_helper as dh
 import vis_helper as vh
 
-MODEL_COLORS = {"Ridge logistic regression": "#33658A", "Lasso logistic regression": "#86BBD8",
-                "Random forest": "#E0A33B", ps.AZULAY: "#8E5BB5"}
+MODEL_COLORS = {ps.MODEL: "#86BBD8"}
 
 RULES_COLOR = "#2B5C9E"
 RUN_COLOR = "#A9B6C6"
@@ -65,9 +64,9 @@ def say(name, words=QUESTIONS):
 # ---------------------------------------------------------------------------
 
 def setting_label(row):
-    if pd.isna(row["min_patients"]):
+    if pd.isna(row["min_biopsies"]):
         return row["rule_set"]
-    return f"{row['rule_set']}  ·  {row['feature']}  ·  in ≥{row['min_patients']:.0%} of patients"
+    return f"{row['rule_set']}  ·  {row['feature']}  ·  in ≥{row['min_biopsies']:.0%} of biopsies"
 
 
 def plot_runs(prediction, unit, runs):
@@ -79,10 +78,12 @@ def plot_runs(prediction, unit, runs):
 
     with plt.rc_context(vh.PANEL_FONTS):
         fig, ax = plt.subplots(figsize=(vh.TEXT_WIDTH, height))
-        bar = 0.8 / len(MODEL_COLORS)
-        for i, model in enumerate(MODEL_COLORS):
+        models = list(runs["model"].unique())
+        bar = 0.8 / len(models)
+        plural = "biopsies" if unit == "biopsy" else "FOVs"
+        for i, model in enumerate(models):
             values = runs[runs["model"] == model].set_index("setting")["balanced_accuracy"]
-            y = np.arange(len(settings)) + (i - (len(MODEL_COLORS) - 1) / 2) * bar
+            y = np.arange(len(settings)) + (i - (len(models) - 1) / 2) * bar
             ax.barh(y, values.reindex(settings), height=bar * 0.92,
                     color=MODEL_COLORS[model], label=model)
             for yy, v in zip(y, values.reindex(settings)):
@@ -94,15 +95,15 @@ def plot_runs(prediction, unit, runs):
         ax.set_yticks(range(len(settings)), settings)
         ax.invert_yaxis()
         ax.set_xlim(0, 100)
-        ax.set_xlabel(f"{unit[0].upper() + unit[1:]}s predicted right "
+        ax.set_xlabel(f"{plural[0].upper() + plural[1:]} predicted right "
                       f"(%, average of {first['positive']} and {first['negative']})")
         vh.tidy_axes(ax, grid="x")
         fig.subplots_adjust(bottom=0.95 / height)
         fig.legend(*ax.get_legend_handles_labels(), loc="lower center", ncol=2, frameon=False)
         vh.figure_titles(
             fig, f"Predicting {first['target']}, one row per {unit}", organ=ps.ORGAN,
-            subtitle=(f"{first['n_positive']} {first['positive']} {unit}s, {first['n_negative']} "
-                      f"{first['negative']} {unit}s; each patient left out in turn"),
+            subtitle=(f"{first['n_positive']} {first['positive']} {plural}, {first['n_negative']} "
+                      f"{first['negative']} {plural}; each person left out in turn"),
         )
         vh.save_figure(fig, ps.output_path(prediction, "plot", unit, "pdf"), figure_dir=ps.OUT_DIR)
         plt.close(fig)
@@ -117,9 +118,9 @@ def best_per_prediction(runs):
     all rule runs, and the best score of each reference (any model)."""
     rows = []
     for (prediction, unit), group in runs.groupby(["prediction", "unit"], sort=False):
-        rules = group[group["min_patients"].notna()]
+        rules = group[group["min_biopsies"].notna()]
         best = rules.loc[rules["balanced_accuracy"].idxmax()]
-        references = group[group["min_patients"].isna()].groupby("rule_set")["balanced_accuracy"].max()
+        references = group[group["min_biopsies"].isna()].groupby("rule_set")["balanced_accuracy"].max()
         rows.append({"prediction": prediction, "unit": unit,
                      "best_rules": best["balanced_accuracy"],
                      "best_positive_right": best["positive_right"],
@@ -132,10 +133,10 @@ def best_per_prediction(runs):
     return pd.DataFrame(rows)
 
 
-def plot_best(runs, units=("patient", "FOV"), save=None):
+def plot_best(runs, units=("biopsy", "FOV"), save=None):
     """One panel per unit, one row per prediction: a small dot per rule run, their median,
     the best rule run, and cell composition and the severity scores. Rows sorted by how
-    far the best rule run beats the best reference, per patient."""
+    far the best rule run beats the best reference, per biopsy."""
     best = best_per_prediction(runs)
     first = best[best["unit"] == units[0]].set_index("prediction")
     order = (first["best_rules"] - first["best_reference"]).sort_values(ascending=False).index
@@ -149,7 +150,7 @@ def plot_best(runs, units=("patient", "FOV"), save=None):
             y = np.arange(len(rows))
             for yy, prediction in zip(y, order):
                 scores = runs[(runs["prediction"] == prediction) & (runs["unit"] == unit)
-                              & runs["min_patients"].notna()]["balanced_accuracy"]
+                              & runs["min_biopsies"].notna()]["balanced_accuracy"]
                 ax.scatter(scores, yy + spread.uniform(-0.22, 0.22, len(scores)), s=5,
                            color=RUN_COLOR, alpha=0.55, lw=0, zorder=1)
             ax.scatter(rows["rules_median"], y, s=28, facecolor="white", edgecolor=RULES_COLOR,
@@ -189,7 +190,7 @@ def plot_best(runs, units=("patient", "FOV"), save=None):
             fig, "How well the rules predict each question", organ=ps.ORGAN,
             subtitle="Every rule run against cell composition and the severity scores",
             params="% right = average of both groups (in brackets); 50% = guessing; "
-                   "each patient left out in turn",
+                   "each person left out in turn",
         )
         vh.save_figure(fig, save, figure_dir=ps.OUT_DIR)
         plt.show()
@@ -199,10 +200,10 @@ def plot_best(runs, units=("patient", "FOV"), save=None):
 # Which kind of rule carries the signal
 # ---------------------------------------------------------------------------
 
-def plot_rule_kinds(runs, units=("patient", "FOV"), save=None):
+def plot_rule_kinds(runs, units=("biopsy", "FOV"), save=None):
     """One panel per unit: a row per rule set and feature, a column per question. Each
     cell is the best of its runs (every filter and model); 50% or less stays white."""
-    rules = runs[runs["min_patients"].notna()]
+    rules = runs[runs["min_biopsies"].notna()]
     rules = rules.assign(setting=rules["rule_set"] + "  ·  " + rules["feature"])
     questions = list(dict.fromkeys(runs["prediction"]))
     settings = list(dict.fromkeys(rules["setting"]))
@@ -234,9 +235,9 @@ def plot_rule_kinds(runs, units=("patient", "FOV"), save=None):
         plt.show()
 
 
-def plot_min_patients(runs, names, model, feature, unit="patient", save=None):
+def plot_min_biopsies(runs, names, model, feature, unit="biopsy", save=None):
     """One panel per prediction of `names`: a row per rule set, a column per minimum share of
-    patients; each cell the % right of `model` on `feature`, with how many rules it was given."""
+    biopsies; each cell the % right of `model` on `feature`, with how many rules it was given."""
     runs = runs[(runs["model"] == model) & (runs["feature"] == feature) & (runs["unit"] == unit)]
     settings = [name for name in ps.RULE_SETS if name in runs["rule_set"].values]
 
@@ -245,7 +246,7 @@ def plot_min_patients(runs, names, model, feature, unit="patient", save=None):
                                  figsize=(vh.TEXT_WIDTH, 1.2 + 1.5 * len(names)))
         for ax, name in zip(axes, names):
             shown = runs[runs["prediction"] == name]
-            grid, rules = (shown.pivot_table(index="rule_set", columns="min_patients", values=column)
+            grid, rules = (shown.pivot_table(index="rule_set", columns="min_biopsies", values=column)
                            .reindex(settings) for column in ("balanced_accuracy", "n_features"))
             ax.imshow(grid, cmap="Blues", vmin=50, vmax=95, aspect="auto")
             for (i, j), value in np.ndenumerate(grid.to_numpy()):
@@ -256,12 +257,12 @@ def plot_min_patients(runs, names, model, feature, unit="patient", save=None):
             ax.tick_params(length=0)
             ax.spines[:].set_visible(False)
         axes[-1].set_xticks(range(len(grid.columns)), [f"≥{share:.0%}" for share in grid.columns])
-        axes[-1].set_xlabel("Rules kept: found in at least this share of patients")
+        axes[-1].set_xlabel("Rules kept: found in at least this share of biopsies")
         fig.subplots_adjust(left=0.3, hspace=0.5)
         vh.figure_titles(
             fig, f"{model}, {feature}: % right", organ=ps.ORGAN,
             subtitle="% right = average of both groups; in brackets, how many rules the model was given",
-            params=f"50% = guessing; one row per {unit}, each patient left out in turn",
+            params=f"50% = guessing; one row per {unit}, each person left out in turn",
         )
         vh.save_figure(fig, save, figure_dir=ps.OUT_DIR)
         plt.show()
@@ -271,7 +272,7 @@ def plot_min_patients(runs, names, model, feature, unit="patient", save=None):
 # Both groups right, run by run
 # ---------------------------------------------------------------------------
 
-def plot_sides(runs, unit="patient", save=None):
+def plot_sides(runs, unit="biopsy", save=None):
     """One panel per question: each run's % right of one group against the other. On the
     dashed line the score is 50% (guessing); runs on an edge call nearly everyone one group."""
     runs = runs[runs["unit"] == unit]
@@ -284,7 +285,7 @@ def plot_sides(runs, unit="patient", save=None):
                                  figsize=(vh.TEXT_WIDTH, 1.0 + 2.05 * rows_count))
         for ax, prediction in zip(axes.flat, questions):
             group = runs[runs["prediction"] == prediction]
-            rules = group[group["min_patients"].notna()]
+            rules = group[group["min_biopsies"].notna()]
             best = rules.loc[rules["balanced_accuracy"].idxmax()]
             ax.plot([0, 100], [100, 0], color=vh.ZERO, lw=0.8, ls="--", zorder=0)
             ax.scatter(rules["positive_right"], rules["negative_right"], s=6, color=RUN_COLOR,
@@ -340,7 +341,7 @@ def smaller_group(runs):
     )[larger_right > 50]
 
 
-def plot_smaller_group(runs, units=("patient", "FOV"), save=None):
+def plot_smaller_group(runs, units=("biopsy", "FOV"), save=None):
     """One panel per unit, one row per question: the best % right of the smaller group,
     over the runs that get the larger group more than half right."""
     runs = smaller_group(runs)
@@ -353,7 +354,7 @@ def plot_smaller_group(runs, units=("patient", "FOV"), save=None):
         for ax, unit in zip(axes, units):
             for y, prediction in enumerate(questions):
                 group = runs[(runs["prediction"] == prediction) & (runs["unit"] == unit)]
-                rules = group[group["min_patients"].notna()]
+                rules = group[group["min_biopsies"].notna()]
                 ax.scatter(rules["smaller_right"], y + spread.uniform(-0.22, 0.22, len(rules)),
                            s=5, color=RUN_COLOR, alpha=0.55, lw=0, zorder=1)
                 for column, (_, color, marker) in REFERENCES.items():
@@ -414,12 +415,15 @@ def rule_name(rule):
     return name.replace(" -> ", " → "), kind
 
 
-def plot_weights(prediction, unit="patient", top=100, save=None):
+def plot_weights(prediction, unit="biopsy", top=100, save=None):
     """The biggest weights of the best logistic run on rules: to the right pushes toward
     the "+" group, to the left toward the other."""
     weights = pd.read_csv(ps.output_path(prediction, "weights", unit))
+    if weights.empty:
+        print(f"{ps.name_of(prediction)}: lasso retained no nonzero rule weights.")
+        return
     first = weights.iloc[0]
-    if pd.isna(first["min_patients"]):
+    if pd.isna(first["min_biopsies"]):
         print(f"{ps.name_of(prediction)}: the saved weights are of '{first['rule_set']}', "
               f"not rules. Rerun this prediction to save the best rule run's weights.")
         return
@@ -438,18 +442,21 @@ def plot_weights(prediction, unit="patient", top=100, save=None):
         vh.figure_titles(
             fig, f"{say(ps.name_of(prediction))}: "
                  f"the rules the best run leans on", organ=ps.ORGAN,
-            subtitle=(f"{first['rule_set']} · {first['feature']} · in ≥{first['min_patients']:.0%} "
-                      f"of patients · {first['model']} · {first['balanced_accuracy']:.0f}% right"),
+            subtitle=(f"{first['rule_set']} · {first['feature']} · in ≥{first['min_biopsies']:.0%} "
+                      f"of biopsies · {first['model']} · {first['balanced_accuracy']:.0f}% right"),
             params=f"Top {len(shown)} of {len(weights)} rules by size of weight; one row per {unit}",
         )
         vh.save_figure(fig, save, figure_dir=ps.OUT_DIR)
         plt.show()
 
 
-def plot_composition_weights(prediction, unit="patient", save=None):
+def plot_composition_weights(prediction, unit="biopsy", save=None):
     """The cell composition weights saved by ps.save_composition_weights: a panel per model
     ("best", and "rules' model" when it is another model), zeros left out."""
     weights = pd.read_csv(ps.output_path(prediction, "weights_composition", unit))
+    if weights.empty:
+        print(f"{ps.name_of(prediction)}: lasso retained no nonzero composition weights.")
+        return
     sides = pd.read_csv(ps.output_path(prediction, "runs", unit)).iloc[0]
     models = list(weights.groupby("model", sort=False))
     rows = [shown["cell_type"].nunique() for _, shown in models]
@@ -491,23 +498,19 @@ def draw_weights(ax, names, weights, colors, sides):
 PAPER_AUC = {"Paper: 10 imaging features": 91, "Paper: Paneth share": 76}
 
 
-def against_paper(runs, prediction="cause_of_death_nrm_muscle", unit="patient"):
-    """Our AUCs for the paper's question, next to theirs: each reference and the best rule
-    run, with their model and with any model."""
+def against_paper(runs, prediction="cause_of_death_nrm_muscle", unit="biopsy"):
+    """Our fixed-lasso AUCs for the paper's question, next to its published results."""
     runs = runs[(runs["prediction"] == prediction) & (runs["unit"] == unit)]
-    theirs = runs["model"] == ps.AZULAY
-    rules = runs["min_patients"].notna()
-    rows = [(f"{label}, their model", runs[theirs & (runs["rule_set"] == column)]["auc"].max(),
+    rules = runs["min_biopsies"].notna()
+    rows = [(f"{label}, lasso", runs[runs["rule_set"] == column]["auc"].max(),
              color, marker)
             for column, (label, color, marker) in REFERENCES.items()]
-    rows += [("Best rule run, their model", runs[theirs & rules]["auc"].max(), RULES_COLOR, "o"),
-             ("Best rule run, any model", runs[rules]["auc"].max(), RULES_COLOR, "o")]
+    rows += [("Best rule run, lasso", runs[rules]["auc"].max(), RULES_COLOR, "o")]
     return pd.DataFrame(rows, columns=["what", "auc", "color", "marker"])
 
 
-def plot_paper(runs, prediction="cause_of_death_nrm_muscle", unit="patient", save=None):
-    """Our AUCs for NRM against the paper's two: their 10-feature model and their Paneth
-    share alone, both with their model and their patient filter."""
+def plot_paper(runs, prediction="cause_of_death_nrm_muscle", unit="biopsy", save=None):
+    """Our fixed-lasso AUCs against the paper's reported AUCs, using its biopsy filter."""
     ours = against_paper(runs, prediction, unit).dropna(subset=["auc"])
     first = runs[(runs["prediction"] == prediction) & (runs["unit"] == unit)].iloc[0]
     height = 1.9 + 0.3 * len(ours)
@@ -534,9 +537,9 @@ def plot_paper(runs, prediction="cause_of_death_nrm_muscle", unit="patient", sav
         ax.tick_params(axis="y", length=0)
         vh.figure_titles(
             fig, "Death not from relapse (NRM): ours against Azulay et al.", organ=ps.ORGAN,
-            subtitle=(f"{first['n_positive']} NRM, {first['n_negative']} other patients "
+            subtitle=(f"{first['n_positive']} NRM, {first['n_negative']} other biopsies "
                       "(their filter: muscle and more than 50 epithelial cells)"),
-            params="Each patient left out in turn; best of many runs looks better than it is",
+            params="Each person left out in turn; rule settings fixed before evaluation",
         )
         vh.save_figure(fig, save, figure_dir=ps.OUT_DIR)
         plt.show()
@@ -546,11 +549,11 @@ def plot_paper(runs, prediction="cause_of_death_nrm_muscle", unit="patient", sav
 # Permutation test
 # ---------------------------------------------------------------------------
 
-def plot_permutation(prediction, unit="patient", save=None):
-    """The best score of each search on shuffled labels, against the best on the real ones."""
+def plot_permutation(prediction, unit="biopsy", save=None):
+    """Configured prediction scores on shuffled labels against the real-label scores."""
     results = pd.read_csv(ps.output_path(prediction, "permutation", unit))
     shuffled = results[~results["real"]]
-    metrics = {"balanced_accuracy": "Best % right", "auc": "Best AUC (%)"}
+    metrics = {"balanced_accuracy": "% right", "auc": "AUC (%)"}
 
     with plt.rc_context(vh.PANEL_FONTS):
         fig, axes = plt.subplots(1, len(metrics), sharey=True, figsize=(vh.TEXT_WIDTH, 2.6))
@@ -569,7 +572,7 @@ def plot_permutation(prediction, unit="patient", save=None):
         vh.figure_titles(
             fig, f"{say(ps.name_of(prediction))}: "
                  "real or luck?", organ=ps.ORGAN,
-            subtitle=(f"Best of every rule run, on the real labels and on {len(shuffled)} "
+            subtitle=(f"Fixed rule configuration, on the real labels and on {len(shuffled)} "
                       f"shufflings of them; one row per {unit}"),
             params="p = share of searches at least as good as the real one",
         )

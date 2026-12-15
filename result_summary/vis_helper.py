@@ -1063,7 +1063,8 @@ def plot_fov(fov_id, description, df_cells, df_fovs,
         return
 
     meta = df_fovs[df_fovs["FOV"] == fov_id]
-    size_um = meta["Size [um]"].iloc[0] if not meta.empty else 400
+    size_um = (meta["Size [um]"].iloc[0] if "Size [um]" in meta and not meta.empty
+               else df_fov[["x_um", "y_um"]].max().max())
     cell_size = cell_size if cell_size is not None else (90 if size_um == 400 else 45)
 
     own_fig = ax is None

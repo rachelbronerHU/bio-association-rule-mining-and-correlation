@@ -332,6 +332,17 @@ def plot_pca_panel(rows, color_by, title=None, subtitle=None, save=None):
     _finish(fig, save)
 
 
+def plot_pca_colorings(rows, color_bys, title=None, subtitle=None, save=None):
+    """Each row one PCA, given as (coords, variance, label), drawn once per colouring in `color_bys`."""
+    fig, axes = plt.subplots(len(rows), len(color_bys), squeeze=False,
+                             figsize=(7.5 * len(color_bys), 5.8 * len(rows)))
+    for axes_row, (coords, variance, label) in zip(axes, rows):
+        for ax, color_by in zip(axes_row, color_bys):
+            plot_pca_scatter(coords, variance, color_by, scope=label, ax=ax)
+    _top_titles(fig, title, subtitle)
+    _finish(fig, save)
+
+
 def plot_pca_with_explained(df_pca, explained_variance, color_by, subtitle=None, save=None, scope=None):
     """The PCA beside how much each of its components explains, under one title."""
     fig, (left, right) = plt.subplots(1, 2, figsize=(16, 5.8), width_ratios=[1.2, 1])

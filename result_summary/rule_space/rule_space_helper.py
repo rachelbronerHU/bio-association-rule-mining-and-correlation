@@ -157,6 +157,8 @@ class Scope:
     built_from: str = 'rules'         # or 'cell counts', or 'rules without X'
     min_fov: float = MIN_FOV_THRESHOLD  # the share this one was built with
     lifts: pd.DataFrame | None = field(default=None, repr=False)  # FOVs x rules, empty where it did not fire
+    outliers: tuple = ()              # the far-out FOVs this one was fitted without
+    outlier_k: float | None = None    # how far out they sat, in usual distances
 
     @property
     def label(self):
@@ -167,18 +169,19 @@ class Scope:
         return f"{organs}, {stages}{what}"
 
 
-def load(result_csv_path=None, load_max_items=4):
+def load(result_csv_path=None, load_max_items=4, dataset="MIBIGutCsv"):
     """Read the cells, FOVs and rules once, and derive the two lookup tables.
 
     Rules are loaded wide and unfiltered; the settings above narrow them per run, so
     changing one never means reloading. The run comes from `data_helper.RESULT_CSV_PATH`
-    unless this notebook wants a different one.
+    unless this notebook wants a different one. Another `dataset` (its folder name, as
+    IBD_CosMx) keeps the MIBI colours for the cell types they share.
     """
     result_csv_path = result_csv_path or dh.RESULT_CSV_PATH
-    cells, fovs, _ = dh.load_spatial_data()
+    cells, fovs, _ = dh.load_spatial_data(dataset=dataset)
     results = dh.load_results(result_csv_path, rule_max_items=load_max_items,
                               kind=None)
-    vh.set_cell_colors(cells)
+    vh.set_cell_colors(cells, reference=None if dataset == "MIBIGutCsv" else dh.gut_cell_types())
     return Data(results=results, fovs=fovs, cells=cells,
                 labels=_fov_labels(cells, fovs),
                 fractions=dh.fov_fractions(cells))
@@ -189,7 +192,7 @@ def _fov_labels(cells, fovs):
 
     'Region' is the tissue region most of that FOV's cells sit in.
     """
-    cols = (['FOV', 'Organ', 'Biopsy', 'PatientID', 'Pathological score', 'Clinical score']
+    cols = (['FOV', 'Organ', 'Biopsy', 'PatientID', 'Pathological score', 'Clinical score', 'condition']
             + list(dh.METADATA_COLS))
     labels = fovs[[c for c in cols if c in fovs.columns]].drop_duplicates('FOV').copy()
 
@@ -199,7 +202,7 @@ def _fov_labels(cells, fovs):
         share.columns = [c.replace('in_', '') for c in present]
         labels = labels.merge(share.idxmax(axis=1).rename('Region'),
                               left_on='FOV', right_index=True, how='left')
-    labels['Region'] = labels.get('Region', 'Unknown').fillna('Unknown')
+    labels['Region'] = labels['Region'].fillna('Unknown') if 'Region' in labels else 'Unknown'
     return labels
 
 
@@ -277,6 +280,8 @@ def _settings(scope, color_by=None):
                              f"self-rules: {'no' if NO_SELF else 'yes'}",
                              f"max cell types: {RULE_MAX_ITEMS}",
                              f"rule in >{scope.min_fov:.0%} of FOVs"]) + f"\n{scope.label} | {_size(scope)}"
+    if scope.outliers:
+        params += f" | {len(scope.outliers)} outlier FOVs left out (>{scope.outlier_k:g}x the usual distance)"
     if not color_by:
         return params
 
@@ -289,7 +294,7 @@ def _settings(scope, color_by=None):
 
 
 def run(data, stages=None, organs=None, prefix=None, colors=(), save=False,
-        exclude=(), fovs=None, diagnostics=True, min_fov=None):
+        exclude=(), fovs=None, diagnostics=True, min_fov=None, drop_outliers=None):
     """Filter, build the matrix, run the PCA, and draw how much each component carries.
 
     `colors` names extra colourings to draw as scatters (organ, a metadata column...).
@@ -302,16 +307,26 @@ def run(data, stages=None, organs=None, prefix=None, colors=(), save=False,
     `min_fov` is how often a rule must fire to be kept, for this run only; it defaults
     to MIN_FOV_THRESHOLD. The scope remembers it, so a figure states the share it was
     actually built with rather than whatever the setting holds when it is drawn.
+
+    `drop_outliers` (a k, as in `outliers`) fits once, leaves out the FOVs further than k
+    usual distances from the middle, and fits again; the figures say how many were left out.
     """
     min_fov = MIN_FOV_THRESHOLD if min_fov is None else min_fov
     rules = _filter(data, stages, organs, exclude, fovs)
+    far = []
+    if drop_outliers:
+        first = _fit(_matrix(rules, min_fov), data, stages, organs, None, (), False,
+                     diagnostics=False, min_fov=min_fov)
+        kept, far = outliers(first, k=drop_outliers)
+        rules = rules[rules['FOV'].isin(kept)]
     mat = _matrix(rules, min_fov)
     return _fit(mat, data, stages, organs, prefix, colors, save,
-                diagnostics=diagnostics, min_fov=min_fov, lifts=_lift_table(rules, mat))
+                diagnostics=diagnostics, min_fov=min_fov, lifts=_lift_table(rules, mat),
+                outliers=tuple(far), outlier_k=drop_outliers)
 
 
 def _fit(mat, data, stages, organs, prefix, colors, save, built_from='rules',
-         diagnostics=True, min_fov=None, lifts=None):
+         diagnostics=True, min_fov=None, lifts=None, outliers=(), outlier_k=None):
     """PCA on a ready matrix, then the scree, the colourings and the loadings."""
     n = min(N_PCS or np.inf, *mat.shape)
     model = PCA(n_components=n).fit(mat)
@@ -326,7 +341,8 @@ def _fit(mat, data, stages, organs, prefix, colors, save, built_from='rules',
     scope = Scope(prefix=prefix, stages=stages, organs=organs, matrix=mat,
                   coords=coords, variance=model.explained_variance_ratio_ * 100,
                   model=model, built_from=built_from,
-                  min_fov=MIN_FOV_THRESHOLD if min_fov is None else min_fov, lifts=lifts)
+                  min_fov=MIN_FOV_THRESHOLD if min_fov is None else min_fov, lifts=lifts,
+                  outliers=outliers, outlier_k=outlier_k)
     print(f"{scope.label}: {mat.shape[0]} FOVs x {mat.shape[1]} columns  |  "
           f"PC1 {scope.variance[0]:.1f}%  PC2 {scope.variance[1]:.1f}%")
 
@@ -729,21 +745,23 @@ def archetype_panel(data, scope, num=8, per_corner=1, gap=0.2, save=False):
     return picked
 
 
-def pair(data, scope, color_by=None, save=False):
+def pair(data, scope, color_by=None, save=False, component='PC1'):
     """The scope's scatter - the panel FOVs named, the closest pair squared - and then
     that pair drawn as maps.
 
     `color_by` is the stage unless given; the named FOVs and the boxed pair do not
     depend on it, so only the colours change. Each colouring saves under its own name.
+    `component` is the one the named FOVs are spread along, as in `fov_panel`.
     """
+    end = '' if component == 'PC1' else f'_{component.lower()}'
     color_by = color_by or SCORE_COL
     two = closest_pair(scope)
     _print_size(scope)
     rsv.plot_pca_scatter(scope.coords, scope.variance, color_by=color_by,
-                        label_fovs=spread_along(scope), box_fovs=two,
+                        label_fovs=spread_along(scope, component), box_fovs=two,
                         scope=scope.label, subtitle=_settings(scope, color_by),
                         save=figure_name(
-                            f"{scope.prefix}_pca_{color_by.replace(' ', '_').lower()}",
+                            f"{scope.prefix}_pca_{color_by.replace(' ', '_').lower()}{end}",
                             save, pca=True))
     vh.plot_fov_panel({f: str(data.fovs.set_index('FOV').loc[f, SCORE_COL]) for f in two},
                       data.cells, data.fovs, num_cols=2,
@@ -905,6 +923,15 @@ def scatter(scope, color_by=None, save=False, explained=False):
          save=figure_name(f"{scope.prefix}_{what}_{color_by.replace(' ', '_').lower()}", save, pca=True))
 
 
+def colorings(scopes, color_bys, save=False):
+    """These PCAs, one per row, each drawn once per colouring in `color_bys`."""
+    for scope in scopes:
+        _print_size(scope)
+    rsv.plot_pca_colorings([(scope.coords, scope.variance, scope.built_from) for scope in scopes],
+                           color_bys, title=scopes[0].label, subtitle=_settings(scopes[0]),
+                           save=figure_name(f"{scopes[0].prefix}_pca_colorings", save, pca=True))
+
+
 def composition_pca(data, scope, exclude=()):
     """The same FOVs, but the matrix is what they are made of instead of what rules they have.
 
@@ -922,7 +949,8 @@ def composition_pca(data, scope, exclude=()):
     what = f"cell counts without {', '.join(exclude)}" if exclude else 'cell counts'
     return _fit(mat, data, scope.stages, scope.organs,
                 f"{scope.prefix}_composition{tag}", (), save=False,
-                built_from=what, diagnostics=False, min_fov=scope.min_fov)
+                built_from=what, diagnostics=False, min_fov=scope.min_fov,
+                outliers=scope.outliers, outlier_k=scope.outlier_k)
 
 
 def leave_one_out(data, scope, cells=None):

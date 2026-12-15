@@ -86,18 +86,25 @@ def gut_cell_types():
     return sorted(pd.read_csv(path, usecols=["cell type"])["cell type"].dropna().astype(str).unique())
 
 
+# The MIBI population (as in its cell table) of each CosMx lineage.
+COSMX_LINEAGE_TO_POPULATION = {"epi": "Epithel", "stroma": "Stroma",
+                               "myeloids": "Immune", "tcells": "Immune", "plasmas": "Immune"}
+
+
 def _load_ibd_cosmx(data_dir):
-    """The CosMx IBD cells with MIBI cell-type names and x_um / y_um inside their FOV, and one
-    row per FOV with its sample (as Biopsy and PatientID) and condition."""
+    """The CosMx IBD cells with MIBI cell-type names, population and x_um / y_um inside their FOV, and one
+    row per FOV with its sample (as Biopsy and PatientID), condition and Organ (all Colon)."""
     cells = pd.read_parquet(os.path.join(data_dir, "cells.parquet")).dropna(subset=["cell_type"])
     cells["fov"] = cells["sample"] + "_" + cells["fov"].astype(str)
     cells["cell type"] = cells["cell_type"].replace(COSMX_TO_MIBI)
     cells["x_um"] = cells["x_local"] * COSMX_UM_PER_PX
     cells["y_um"] = cells["y_local"] * COSMX_UM_PER_PX
+    cells["population"] = cells["lineage"].map(COSMX_LINEAGE_TO_POPULATION)
 
     df_fovs = (cells.groupby("fov")[["sample", "condition"]].first().reset_index()
                .rename(columns={"fov": "FOV", "sample": "Biopsy"}))
     df_fovs["PatientID"] = df_fovs["Biopsy"]
+    df_fovs["Organ"] = "Colon"
     print(f"Loaded {len(cells)} cells; FOVs: {len(df_fovs)}, samples: {df_fovs['Biopsy'].nunique()}")
     return cells, df_fovs, None
 

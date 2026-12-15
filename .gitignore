@@ -30,3 +30,6 @@ RESULT_INVESTIGATION_GUIDE.md
 *.out
 *.toc
 *.synctex.gz
+
+# Comparison
+result_summary/comparison/papers

@@ -1,8 +1,7 @@
-"""Is the best rule run real, or luck from picking the best of many runs?
+"""Does the best original rule/model search score beat shuffled outcomes?
 
-Shuffle the labels among the patients, run the whole rule search on them, and keep its
-best score; repeat. If the real best beats almost every shuffled best, it is real.
-Each search (real or shuffled) is one job, all on every CPU core.
+Shuffle whole person blocks among people with matching biopsy counts and refit the
+entire original search. Each real or shuffled search is one parallel job.
 
     python permutation_test.py
 """
@@ -18,28 +17,26 @@ import prediction_vis as pv
 from run_predictions import CORTICO, log
 
 PREDICTION = {**CORTICO, "without_muscle": True}
-UNIT = "patient"
+UNIT = "biopsy"
 N_SHUFFLES = 100
 
 
 def rule_tables(cells, fovs, rules):
-    """Every rule table of the search (no references), and each patient's side and name."""
-    patients = ps.patients_of(PREDICTION, cells, fovs)
-    is_positive, patient_of = ps.labels(patients, UNIT)
-    tables = [table for (_, _, share), table in ps.all_tables(
-                  ps.rules_for(PREDICTION, rules), cells, patients, UNIT)
+    """Every rule table (no references), biopsy outcomes and person groups."""
+    biopsies = ps.biopsies_of(PREDICTION, cells, fovs)
+    is_positive, person_of = ps.labels(biopsies, UNIT)
+    tables = [(table, rule_input) for (_, _, share), table, rule_input in ps.all_tables(
+                  ps.rules_for(PREDICTION, rules), cells, biopsies, UNIT)
               if pd.notna(share)]
-    return tables, is_positive, patient_of
+    return tables, is_positive, person_of
 
 
-def best_of_search(tables, is_positive, patient_of, seed=None):
-    """The best % right and best AUC over every rule table x model. With a seed, the
-    labels are first shuffled among the patients."""
+def best_of_search(tables, is_positive, person_of, seed=None):
+    """Best balanced accuracy and AUC over every rule setting and model."""
     if seed is not None:
-        is_positive = pd.Series(np.random.default_rng(seed).permutation(is_positive),
-                                index=is_positive.index)
-    scores = pd.DataFrame(ps.score(table, is_positive, patient_of, model)
-                          for table in tables for model in ps.MODELS)
+        is_positive = ps.shuffled_labels(is_positive, person_of, np.random.default_rng(seed))
+    scores = pd.DataFrame(ps.score(table, is_positive, person_of, model, rule_input)
+                          for table, rule_input in tables for model in ps.MODELS)
     return {"real": seed is None, "seed": seed, **scores[["balanced_accuracy", "auc"]].max()}
 
 
@@ -47,13 +44,13 @@ if __name__ == "__main__":
     log(f"=== Permutation test: {ps.name_of(PREDICTION)} | {UNIT}, real labels + "
         f"{N_SHUFFLES} shuffles, {cpu_count()} cores ===")
     start = time.time()
-    tables, is_positive, patient_of = rule_tables(*ps.load_data())
+    tables, is_positive, person_of = rule_tables(*ps.load_data())
     log(f"data loaded; each search is {len(tables)} rule tables x {len(ps.MODELS)} models")
 
     seeds = [None, *range(N_SHUFFLES)]
     rows = []
     searches = Parallel(n_jobs=-1, return_as="generator_unordered")(
-        delayed(best_of_search)(tables, is_positive, patient_of, seed) for seed in seeds)
+        delayed(best_of_search)(tables, is_positive, person_of, seed) for seed in seeds)
     for done, row in enumerate(searches, 1):
         rows.append(row)
         labels = "real labels" if row["real"] else f"shuffle {row['seed']}"

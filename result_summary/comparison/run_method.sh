@@ -1,0 +1,59 @@
+#!/bin/bash
+#SBATCH --job-name=comparison
+#SBATCH --output=slurm_comparison_%j.out
+#SBATCH --cpus-per-task=32
+#SBATCH --time=48:0:0
+#SBATCH --mem=60G
+
+# Set up once before submitting jobs: bash result_summary/comparison/run_method.sh setup
+# Local venv: bash result_summary/comparison/run_method.sh setup --venv ./venv
+# Then: sbatch result_summary/comparison/run_method.sh SCRIPT [OPTIONS]
+# Request a cluster GPU with: sbatch --gpus=1 result_summary/comparison/run_method.sh SCRIPT [OPTIONS]
+# Prepare: run_squidpy_palla, run_cellcharter_varrone, run_cellular_neighborhoods_schurch,
+#          run_cytocommunity_hu, run_trimnn_yu
+# Then:    compare_predictions
+# Optional: compare_predictions --permutations 100
+
+set -e
+SCRIPT=${1:?Use setup, or a method script name}
+shift
+PYTHON=python
+if [[ "${1:-}" == --venv ]]; then
+    VENV=${2:?Provide the existing venv folder}
+    if [[ -f "$VENV/Scripts/python.exe" ]]; then
+        PYTHON="$VENV/Scripts/python.exe"
+    else
+        PYTHON="$VENV/bin/python"
+    fi
+    shift 2
+else
+    eval "$(conda shell.bash hook)"
+    if [[ "$SCRIPT" == setup ]]; then
+        conda env list | grep -q "^comparison_env " || conda create -y --name comparison_env python=3.12
+    fi
+    conda activate comparison_env
+fi
+
+if [[ "$SCRIPT" == setup ]]; then
+    "$PYTHON" -c "import sys; assert sys.version_info >= (3, 12), 'Setup needs Python 3.12 or later'"
+    # This CUDA build also runs on CPU, so setup does not need an allocated GPU.
+    "$PYTHON" -m pip install "torch==2.14.1+cu126" --index-url https://download.pytorch.org/whl/cu126
+    "$PYTHON" -m pip install -e .
+    "$PYTHON" -m pip install squidpy==1.8.4 "cellcharter[proteomics]==0.3.10" scarches==0.6.1 \
+        torch_geometric==2.8.1 python-igraph networkx tqdm
+    "$PYTHON" -m pip check
+
+    # Fetch pinned author code once; analysis jobs only read it.
+    EXTERNAL=result_summary/comparison/external
+    mkdir -p "$EXTERNAL"
+    download() { curl -fsSLo "$EXTERNAL/$(basename "$1")" "$1"; }
+    download https://raw.githubusercontent.com/huBioinfo/CytoCommunity/13bd3e69a161b787b04fdf5c75c9d1c764e9cb90/Tutorial/Supervised/sparse_mincut_pool.py
+    for file in csv2gml.py vf2.py vf2_analysis.py; do
+        download "https://raw.githubusercontent.com/yuyang-0825/TrimNN/bf33609790b51fbff430287e57fd2daae39118fe/$file"
+    done
+    exit 0
+fi
+
+"$PYTHON" -c "import sklearn; assert sklearn.__version__ == '1.10.0', 'Run run_method.sh setup before submitting jobs'"
+"$PYTHON" -c "import torch; print('Training device:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
+"$PYTHON" "result_summary/comparison/$SCRIPT.py" "$@"

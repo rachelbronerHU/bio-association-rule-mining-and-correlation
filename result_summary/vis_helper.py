@@ -584,8 +584,12 @@ PCA_STAGE_COLORS = {
     "Control": "#4FB477",       # green
     "Mild": "#D9A400",          # gold
     "Severe": "#8B1E2D",        # dark red
+    "Healthy control": "#4FB477",
+    "Ulcerative colitis": "#E07B39",
+    "Crohn's disease": "#8B1E2D",
 }
-PCA_STAGE_ORDER = ["Control_S", "Control", "Mild", "Severe"]
+PCA_STAGE_ORDER = ["Control_S", "Control", "Mild", "Severe",
+                   "Healthy control", "Ulcerative colitis", "Crohn's disease"]
 
 # Corner colors for the archetype figures: the names on the PCA and the map titles that
 # go with them. Deliberately clear of the stage palette above - no green, amber or red -
@@ -938,18 +942,30 @@ def _finish(fig, save=None, dpi=200):
     plt.show()
 
 
-def set_cell_colors(df_cells, cmap="tab20b"):
-    """Give every cell type one color, shared by all the FOV maps.
-
-    Call this once after loading the cells. Returns the {cell type: color} map.
-    """
-    global _CELL_COLORS
-    types = sorted(df_cells["cell type"].dropna().astype(str).unique())
+def _spread(types, cmap):
+    """{cell type: color} for `types`, spread evenly over `cmap`."""
     try:
         palette = plt.colormaps.get_cmap(cmap).resampled(max(len(types), 1))
     except AttributeError:                              # older matplotlib
         palette = plt.cm.get_cmap(cmap, max(len(types), 1))
-    _CELL_COLORS = {ct: palette(i) for i, ct in enumerate(types)}
+    return {ct: palette(i) for i, ct in enumerate(types)}
+
+
+def set_cell_colors(df_cells, cmap="tab20b", reference=None):
+    """Give every cell type one color, shared by all the FOV maps.
+
+    Call this once after loading the cells. Returns the {cell type: color} map.
+    With `reference` (another dataset's cell types), its types get the colors they get in that
+    dataset, and the types it lacks get colors from tab20c.
+    """
+    global _CELL_COLORS
+    types = sorted(df_cells["cell type"].dropna().astype(str).unique())
+    if reference is None:
+        _CELL_COLORS = _spread(types, cmap)
+    else:
+        reference = sorted(set(reference))
+        _CELL_COLORS = {**_spread(reference, cmap),
+                        **_spread([ct for ct in types if ct not in reference], "tab20c")}
     _CELL_COLORS.update({
         cell: color for cell, color in _CELL_COLOR_OVERRIDES.items()
         if cell in _CELL_COLORS

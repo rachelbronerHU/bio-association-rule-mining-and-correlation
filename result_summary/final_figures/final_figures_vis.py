@@ -145,7 +145,7 @@ def key_cells(cells, fovs, rules, n):
 def _fov_map(ax, cells, colors, dot, scale_um, scale_font, colored=None):
     """Cells by type, with a `scale_um` bar when given; with `colored`, only those types in colour,
     RULE_SIZE times the dot, the rest in BACKDROP underneath, BACKDROP_SIZE times the dot."""
-    size = cells["x_um"].max()
+    size, height = cells["x_um"].max(), cells["y_um"].max()
     types = cells["cell type"].astype(str)
     color, scale = types.map(colors), 1
     if colored is not None:
@@ -155,8 +155,8 @@ def _fov_map(ax, cells, colors, dot, scale_um, scale_font, colored=None):
         scale = np.where(kept, RULE_SIZE, BACKDROP_SIZE)[order]
     ax.scatter(cells["x_um"], cells["y_um"], s=dot * (400 / size) ** 2 * scale, linewidths=0, c=color.tolist())
     if scale_um:
-        ax.plot([size - scale_um, size], [size, size], color=INK, lw=4, solid_capstyle="butt")
-        ax.annotate(f"{scale_um} µm", (size, size), xytext=(0, 4), textcoords="offset points",
+        ax.plot([size - scale_um, size], [height, height], color=INK, lw=4, solid_capstyle="butt")
+        ax.annotate(f"{scale_um} µm", (size, height), xytext=(0, 4), textcoords="offset points",
                     ha="right", va="bottom", color=INK, fontsize=scale_font)
     ax.set(xticks=[], yticks=[], aspect="equal")
     ax.invert_yaxis()
@@ -182,9 +182,10 @@ def stage_tags(stages, n):
     return [to_hex(color) for color in blend(np.linspace(0, 1, n))]
 
 
-def _tag(ax, color):
-    """A filled triangle in the top left corner, the FOV's tag colour."""
-    ax.add_patch(Polygon([(0, 1), (0.15, 1), (0, 0.85)], closed=True, color=color, lw=0,
+def _tag(ax, color, bottom=False):
+    """A filled triangle in the top left corner, or the bottom left with `bottom`, in `color`."""
+    edge, tip = (0, 0.15) if bottom else (1, 0.85)
+    ax.add_patch(Polygon([(0, edge), (0.15, edge), (0, tip)], closed=True, color=color, lw=0,
                          transform=ax.transAxes, clip_on=False, zorder=4))
 
 
@@ -249,7 +250,7 @@ def save_significance_key(colors, labels, font_size):
 
 
 def plot_fov_maps(cells, fovs, cell_colors, key, width, font_size, dot=10, scale_um=100, scale_bars=0,
-                  scale_font=None, gap_after=None, tags=None, titles=None, save=None):
+                  scale_font=None, gap_after=None, tags=None, stages=None, titles=None, save=None):
     """A row of FOV maps, cells coloured by type, the first `scale_bars` with a `scale_um` bar.
 
     key  : the cell types named in the cell type key, in its order; no key when None.
@@ -257,6 +258,7 @@ def plot_fov_maps(cells, fovs, cell_colors, key, width, font_size, dot=10, scale
     scale_font : font size of the scale bar's label; `font_size` when None.
     gap_after : a blank space after this many maps; none when None.
     tags : the corner triangle colours, one per map; `fov_tags` when None, no triangles when empty.
+    stages : the stage of each map, shown as a bottom left triangle in its `stage_colors`; none when None.
     titles : a title above each map, one per map; none when None.
     save : a folder in summary_downloads, emptied of its PDFs, then given the row,
            each map on its own (map_1, map_2 …) and the cell type key.
@@ -269,6 +271,8 @@ def plot_fov_maps(cells, fovs, cell_colors, key, width, font_size, dot=10, scale
                      scale_um if n < scale_bars else None, scale_font)
             if tags:
                 _tag(ax, tags[n])
+            if stages is not None:
+                _tag(ax, stage_colors(stages)[n], bottom=True)
             if titles:
                 ax.set_title(titles[n])
     if save:
@@ -373,7 +377,7 @@ def _fov_types(cells, fov, colors):
 
 
 def plot_rule_networks(rules, fovs, cell_colors, width, font_size, cells=None, node=150, line=1.5, strongest=3,
-                       gap_after=None, tags=None, save=None):
+                       gap_after=None, tags=None, stages=None, save=None):
     """A row of rule networks, one per FOV, drawn by `_network`, each with every cell type of its FOV in
     `cells` as a node (only those of its rules when None); the nodes of each are ordered on their circle so
     as few lines cross as can be found.
@@ -383,6 +387,8 @@ def plot_rule_networks(rules, fovs, cell_colors, width, font_size, cells=None, n
                 both for a network of PANEL_INCHES.
     gap_after : a blank space after this many networks; none when None.
     tags      : the corner triangle colours, one per network; `fov_tags` when None, no triangles when empty.
+    stages    : the stage of each network, shown as a bottom left triangle in its `stage_colors`;
+                none when None.
     save      : a folder in summary_downloads, emptied of its PDFs, then given the row and each
                 network on its own (network_1 …).
     """
@@ -395,6 +401,8 @@ def plot_rule_networks(rules, fovs, cell_colors, width, font_size, cells=None, n
                      types=() if cells is None else _fov_types(cells, fov, cell_colors))
             if tags:
                 _tag(ax, tags[n])
+            if stages is not None:
+                _tag(ax, stage_colors(stages)[n], bottom=True)
     if save:
         _save_row(fig, axes, save, "network")
     plt.show()

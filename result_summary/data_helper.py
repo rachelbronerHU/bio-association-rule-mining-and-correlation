@@ -5,8 +5,11 @@ Keep it simple: this file only reads files and tidies them. No plotting, no anal
 """
 import os
 import ast
+import json
 import numpy as np
 import pandas as pd
+
+from constants import COSMX_TO_MIBI, COSMX_UM_PER_PX
 
 
 # ---------------------------------------------------------------------------
@@ -15,18 +18,38 @@ import pandas as pd
 
 # Change this line and all the notebooks follow. One that wants a different run
 # passes its own path instead: dh.load_results(path) or rs.load(path).
-RESULT_RUN = 'full_run/binary_CN_4_items_fixed_Epithelial' # "full_run/weighted_fpgrowth_4_items_no_markers_with_ex_per"
+RESULT_RUN = 'full_run/binary_KNN_R_3_items_fixed_Epithelial-Muscle' # "full_run/binary_CN_4_items_fixed_Epithelial"
 
 # Built from this file's own location, not the working directory: the notebooks sit
 # at different depths, so no one relative path would work for all of them.
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-RESULT_CSV_PATH = os.path.join(_ROOT, "results", *RESULT_RUN.split("/"), "data")
+
+
+def run_path(run):
+    """The data folder of the mining run `run`, written as 'full_run/<run name>'."""
+    return os.path.join(_ROOT, "results", *run.split("/"), "data")
+
+
+RESULT_CSV_PATH = run_path(RESULT_RUN)
+
+# The CosMx IBD run, for the figures that compare against it.
+IBD_RESULT_RUN = 'full_run/IBD_CosMx_binary_KNN_R_3_items_fixed_Epithelial'
+IBD_RESULT_CSV_PATH = run_path(IBD_RESULT_RUN)
+
+
+def rules_filename(directory, part=None):
+    """The name of a run's rule file, results_<method>.csv or results_<method>_<part>.csv, with
+    the method ('CN' or 'KNN_R') read from the run's run_config.json."""
+    with open(os.path.join(directory, os.pardir, "run_config.json")) as file:
+        method = json.load(file)["settings"]["method"]
+    return f"results_{method}.csv" if part is None else f"results_{method}_{part}.csv"
+
 
 # A run's rules, split in two by prepare_data.ipynb, and the conditional test's
 # comparisons of each complex rule with its simpler rules.
-PAIRWISE_FILENAME = "results_CN_pairwise.csv"
-COMPLEX_FILENAME = "results_CN_complex.csv"
-COMPARISONS_FILENAME = "results_CN_comparisons.csv"
+PAIRWISE_FILENAME = rules_filename(RESULT_CSV_PATH, "pairwise")
+COMPLEX_FILENAME = rules_filename(RESULT_CSV_PATH, "complex")
+COMPARISONS_FILENAME = rules_filename(RESULT_CSV_PATH, "comparisons")
 
 # How significant a rule has to be to be worth looking at.
 MAX_FDR = 0.05
@@ -46,15 +69,37 @@ DROP_CELLS = ("Unidentified",)       # () keeps everything. One name is fine: "U
 # 1. Load the spatial data (cells, FOVs, biopsies)
 # ---------------------------------------------------------------------------
 
-def _find_data_dir():
-    """Walk up from the current folder until we find data/MIBIGutCsv."""
+def _find_data_dir(dataset="MIBIGutCsv"):
+    """Walk up from the current folder until we find data/<dataset>."""
     current = os.path.abspath(os.getcwd())
     while current != os.path.dirname(current):
-        candidate = os.path.join(current, "data", "MIBIGutCsv")
+        candidate = os.path.join(current, "data", dataset)
         if os.path.exists(candidate):
             return candidate
         current = os.path.dirname(current)
-    return "../../data/MIBIGutCsv"
+    return f"../../data/{dataset}"
+
+
+def gut_cell_types():
+    """The MIBI gut cell types, as load_spatial_data names them."""
+    path = os.path.join(_find_data_dir(), "cell_table.csv")
+    return sorted(pd.read_csv(path, usecols=["cell type"])["cell type"].dropna().astype(str).unique())
+
+
+def _load_ibd_cosmx(data_dir):
+    """The CosMx IBD cells with MIBI cell-type names and x_um / y_um inside their FOV, and one
+    row per FOV with its sample (as Biopsy and PatientID) and condition."""
+    cells = pd.read_parquet(os.path.join(data_dir, "cells.parquet")).dropna(subset=["cell_type"])
+    cells["fov"] = cells["sample"] + "_" + cells["fov"].astype(str)
+    cells["cell type"] = cells["cell_type"].replace(COSMX_TO_MIBI)
+    cells["x_um"] = cells["x_local"] * COSMX_UM_PER_PX
+    cells["y_um"] = cells["y_local"] * COSMX_UM_PER_PX
+
+    df_fovs = (cells.groupby("fov")[["sample", "condition"]].first().reset_index()
+               .rename(columns={"fov": "FOV", "sample": "Biopsy"}))
+    df_fovs["PatientID"] = df_fovs["Biopsy"]
+    print(f"Loaded {len(cells)} cells; FOVs: {len(df_fovs)}, samples: {df_fovs['Biopsy'].nunique()}")
+    return cells, df_fovs, None
 
 
 def _get_organ(row):
@@ -87,7 +132,7 @@ def _normalize_coords(row, fov_to_size):
     return row["centroid_x"] * (size / resolution), row["centroid_y"] * (size / resolution)
 
 
-def load_spatial_data(data_dir=None):
+def load_spatial_data(data_dir=None, dataset="MIBIGutCsv"):
     """Read the three data files and add the labels the notebooks need.
 
     Returns (df_cells, df_fovs, df_biopsy):
@@ -95,9 +140,12 @@ def load_spatial_data(data_dir=None):
       - df_fovs  : one row per FOV, with Organ, Pathological score, Clinical score,
                    and three counting units: FOV, Biopsy (sample), PatientID (person).
       - df_biopsy: the raw biopsy table.
+
+    dataset="IBD_CosMx" returns its cells, its FOVs with sample and condition, and no biopsy table.
     """
-    if data_dir is None:
-        data_dir = _find_data_dir()
+    data_dir = data_dir or _find_data_dir(dataset)
+    if dataset == "IBD_CosMx":
+        return _load_ibd_cosmx(data_dir)
 
     df_cells = pd.read_csv(os.path.join(data_dir, "cell_table.csv"))
     df_fovs = pd.read_csv(os.path.join(data_dir, "fovs_metadata.csv"))
@@ -200,17 +248,18 @@ def rule_fdr(rules):
 def _read_rules(directory, rule_max_items):
     """The run's rules: the pairwise file, and the complex one only when a caller asks
     for longer rules."""
-    pairwise_path = os.path.join(directory, PAIRWISE_FILENAME)
+    pairwise_name, complex_name = rules_filename(directory, "pairwise"), rules_filename(directory, "complex")
+    pairwise_path = os.path.join(directory, pairwise_name)
     if not os.path.exists(pairwise_path):
         print(f"No rules found in {directory}. Run prepare_data.ipynb first.")
         return pd.DataFrame()
 
-    read = [PAIRWISE_FILENAME]
+    read = [pairwise_name]
     frames = [pd.read_csv(pairwise_path)]
 
-    complex_path = os.path.join(directory, COMPLEX_FILENAME)
+    complex_path = os.path.join(directory, complex_name)
     if rule_max_items > PAIRWISE_ITEMS and os.path.exists(complex_path):
-        read.append(COMPLEX_FILENAME)
+        read.append(complex_name)
         frames.append(pd.read_csv(complex_path))
 
     print(f"Read {' + '.join(read)}")

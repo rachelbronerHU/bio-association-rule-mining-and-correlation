@@ -7,13 +7,19 @@ MAX_FDR = 0.05
 INCLUDE_MUSCLE = False
 
 
-def load(fovs):
-    """Every pairwise rule of `fovs`, without Muscle unless INCLUDE_MUSCLE."""
-    rules = dh._read_rules(dh.RESULT_CSV_PATH, rule_max_items=dh.PAIRWISE_ITEMS)
+def load(fovs, run=None):
+    """Every pairwise rule of `fovs` in the `run` folder (dh.RESULT_CSV_PATH unless given),
+    without Muscle unless INCLUDE_MUSCLE."""
+    rules = dh._read_rules(run or dh.RESULT_CSV_PATH, rule_max_items=dh.PAIRWISE_ITEMS)
     rules = rules[dh.n_items(rules).eq(dh.PAIRWISE_ITEMS) & rules["FOV"].isin(fovs)]
     if not INCLUDE_MUSCLE:
         rules = rules[~(rules["Antecedents"] + rules["Consequents"]).str.contains("Muscle")]
     return rules
+
+
+def muscle_share(cells):
+    """Each FOV's share of Muscle cells."""
+    return cells["cell type"].eq("Muscle").groupby(cells["fov"]).mean()
 
 
 def groups(rules):

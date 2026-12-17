@@ -64,9 +64,11 @@ if [[ "$SCRIPT" == setup ]]; then
     # This CUDA build also runs on CPU, so setup does not need an allocated GPU.
     "$PYTHON" -m pip install "torch==2.14.1+cu126" --index-url https://download.pytorch.org/whl/cu126
     "$PYTHON" -m pip install -e .
-    "$PYTHON" -m pip install squidpy==1.8.4 "cellcharter[proteomics]==0.3.10" scarches==0.6.1 \
-        torch_geometric==2.8.1 python-igraph networkx tqdm
+    # CellCharter 0.3.10 uses the Lightning API removed in TorchGMM 0.2.
+    "$PYTHON" -m pip install squidpy==1.8.4 "cellcharter[proteomics]==0.3.10" torchgmm==0.1.5 \
+        scarches==0.6.1 torch_geometric==2.8.1 python-igraph networkx tqdm
     "$PYTHON" -m pip check
+    "$PYTHON" -c "from cellcharter.tl import TRVAE; print('CellCharter import OK')"
 
     # Fetch pinned author code once; analysis jobs only read it.
     EXTERNAL=result_summary/comparison/external

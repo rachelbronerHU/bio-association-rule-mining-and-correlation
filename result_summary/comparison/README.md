@@ -138,6 +138,21 @@ scikit-learn to 1.10.0, which still supports the chosen liblinear lasso solver.
 Analysis jobs only activate the prepared environment; they do not install packages
 or download code.
 
+CellCharter 0.3.10 is paired with **TorchGMM 0.1.5**. TorchGMM 0.2 removed the
+Lightning module this CellCharter version imports. Setup pins both versions and
+checks the CellCharter/proteomics imports before finishing. For an existing
+environment with this import error, run:
+
+```bash
+source /sci/labs/miri.adler/rachel.broner/miniforge3/etc/profile.d/conda.sh
+conda activate comparison_env
+python -m pip install "cellcharter[proteomics]==0.3.10" "torchgmm==0.1.5"
+python -m pip check
+python -c "from cellcharter.tl import TRVAE; print('CellCharter import OK')"
+```
+
+After the import check succeeds, rerun the CellCharter preparation job.
+
 Logs are written in the project folder, with output and errors together:
 
 - Setup: `slurm_setup.out` (also shown in the terminal).

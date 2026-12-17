@@ -43,6 +43,9 @@ conda() {
 python() {
     echo "python $*"
     echo 'mock stderr' >&2
+    if [[ "$1" == -c && "$2" == *'CellCharter import OK'* ]]; then
+        return "${MOCK_CELLCHARTER_EXIT:-0}"
+    fi
     if [[ "$1" != -c ]]; then return "${MOCK_PYTHON_EXIT:-0}"; fi
 }
 curl() { return 0; }
@@ -82,6 +85,8 @@ def test_launcher_initializes_conda_and_overwrites_named_log(launcher, tmp_path,
     assert list(tmp_path.glob("slurm_*.out")) == [log]
     if args[0] == "setup":
         assert "pip install" in output
+        assert "cellcharter[proteomics]==0.3.10 torchgmm==0.1.5" in output
+        assert "from cellcharter.tl import TRVAE" in output
         assert "Conda initialized" in result.stdout
     else:
         assert "pip install" not in output
@@ -92,6 +97,14 @@ def test_launcher_stops_when_conda_activation_fails(launcher, tmp_path):
     result = launcher("run_squidpy_palla", batch=True, MOCK_CONDA_EXIT="7")
     assert result.returncode == 7
     assert "python " not in (tmp_path / "slurm_squidpy_palla.out").read_text()
+
+
+def test_launcher_setup_stops_when_cellcharter_import_fails(launcher, tmp_path):
+    result = launcher("setup", MOCK_CELLCHARTER_EXIT="8")
+    assert result.returncode == 8
+    output = (tmp_path / "slurm_setup.out").read_text()
+    assert "CellCharter import OK" in output
+    assert not (tmp_path / "result_summary" / "comparison" / "external").exists()
 
 
 def test_launcher_preserves_python_failure_in_named_log(launcher, tmp_path):

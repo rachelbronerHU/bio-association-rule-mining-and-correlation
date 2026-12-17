@@ -39,7 +39,7 @@ def prepare(cells):
         obs = group[["cell_ID"]].copy()
         obs.index = obs.index.astype(str)
         obs["FOV"] = fov
-        sample = ad.AnnData(group[MARKERS].to_numpy(dtype=np.float32), obs=obs,
+        sample = ad.AnnData(group[MARKERS].to_numpy(dtype=np.float32, copy=True), obs=obs,
                             var=pd.DataFrame(index=MARKERS))
         sample.obsm["spatial"] = group[["x_um", "y_um"]].to_numpy()
         if not np.isfinite(sample.X).all():

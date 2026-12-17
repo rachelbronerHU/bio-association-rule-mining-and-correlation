@@ -121,17 +121,38 @@ This installs into that venv and does not use Conda. In Windows PowerShell, then
 .\venv\Scripts\python.exe result_summary/comparison/compare_predictions.py --methods cellcharter
 ```
 
-With Conda available, run setup once from the repository folder:
+On the cluster, run setup once from the repository folder:
 
 ```bash
 bash result_summary/comparison/run_method.sh setup
 ```
+
+The launcher sources
+`/sci/labs/miri.adler/rachel.broner/miniforge3/etc/profile.d/conda.sh`
+before creating or activating `comparison_env`. To use another Conda installation,
+set `CONDA_SH` to its `etc/profile.d/conda.sh` file before setup and job submission.
 
 Wait for setup to finish before submitting parallel jobs. Setup creates the Python
 3.12 environment, installs dependencies and downloads pinned author code. It pins
 scikit-learn to 1.10.0, which still supports the chosen liblinear lasso solver.
 Analysis jobs only activate the prepared environment; they do not install packages
 or download code.
+
+Logs are written in the project folder, with output and errors together:
+
+- Setup: `slurm_setup.out` (also shown in the terminal).
+- Squidpy preparation: `slurm_squidpy_palla.out`.
+- Squidpy prediction: `slurm_prediction_squidpy.out`.
+- Multiple selected predictors: e.g. `slurm_prediction_rules_squidpy.out`.
+- All predictors: `slurm_prediction_all.out`.
+
+The other methods follow the same naming rule. Logs contain no Slurm job ID in
+their filenames. Each rerun overwrites that target's previous log; Python output
+is unbuffered so progress is visible while the job runs. For example:
+
+```bash
+tail -f slurm_squidpy_palla.out
+```
 
 Run the preparation scripts, then `compare_predictions.py`, through `run_method.sh`.
 For a subset, use `compare_predictions --methods rules squidpy`. The methods retain

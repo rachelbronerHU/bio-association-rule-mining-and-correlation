@@ -1,5 +1,9 @@
 """Synthetic checks for biopsy scoring and train-only feature learning; no clinical data."""
 from copy import deepcopy
+import os
+from pathlib import Path
+import shutil
+import subprocess
 import sys
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -14,6 +18,99 @@ import run_predictions as original_prediction
 import run_cellcharter_varrone as cellcharter
 import run_cellular_neighborhoods_schurch as neighborhoods
 import run_trimnn_yu as triangles
+
+
+@pytest.fixture
+def launcher(tmp_path):
+    """Exercise the real Bash launcher with mocked Conda/Python; no installs or data runs."""
+    bash = shutil.which("bash")
+    if os.name == "nt":
+        git = shutil.which("git")
+        bash = Path(git).parent.parent / "bin" / "bash.exe" if git else None
+    if bash is None or not Path(bash).is_file():
+        pytest.skip("Bash is needed for launcher checks")
+    script = Path(cp.common.HERE) / "run_method.sh"
+    conda = tmp_path / "conda.sh"
+    conda.write_text("""echo 'Conda initialized'
+conda() {
+    if [[ "$1" == env ]]; then
+        echo 'comparison_env /mock/environment'
+    else
+        echo "conda $*"
+        return "${MOCK_CONDA_EXIT:-0}"
+    fi
+}
+python() {
+    echo "python $*"
+    echo 'mock stderr' >&2
+    if [[ "$1" != -c ]]; then return "${MOCK_PYTHON_EXIT:-0}"; fi
+}
+curl() { return 0; }
+""", encoding="utf-8", newline="\n")
+
+    def run(*args, batch=False, **overrides):
+        env = {**os.environ, "CONDA_SH": conda.as_posix(), **overrides}
+        env.pop("SLURM_JOB_ID", None)
+        if batch:
+            env["SLURM_JOB_ID"] = "123456"
+        if os.name == "nt":
+            env["PATH"] = str(Path(bash).parent.parent / "usr" / "bin") + os.pathsep + env["PATH"]
+        return subprocess.run([str(bash), script.as_posix(), *args], cwd=tmp_path,
+                              env=env, capture_output=True, text=True, timeout=20)
+    return run
+
+
+@pytest.mark.parametrize("args, name", [
+    (["setup"], "setup"),
+    (["run_squidpy_palla"], "squidpy_palla"),
+    (["run_cellcharter_varrone"], "cellcharter_varrone"),
+    (["compare_predictions", "--methods", "squidpy"], "prediction_squidpy"),
+    (["compare_predictions", "--methods", "rules", "squidpy", "--permutations", "2"],
+     "prediction_rules_squidpy"),
+    (["compare_predictions"], "prediction_all"),
+])
+def test_launcher_initializes_conda_and_overwrites_named_log(launcher, tmp_path, args, name):
+    log = tmp_path / f"slurm_{name}.out"
+    log.write_text("previous run", encoding="utf-8")
+    result = launcher(*args, batch=args[0] != "setup")
+    assert result.returncode == 0, result.stdout + result.stderr + log.read_text()
+    output = log.read_text(encoding="utf-8")
+    assert "previous run" not in output
+    assert "Conda initialized" in output
+    assert "conda activate comparison_env" in output
+    assert "mock stderr" in output
+    assert list(tmp_path.glob("slurm_*.out")) == [log]
+    if args[0] == "setup":
+        assert "pip install" in output
+        assert "Conda initialized" in result.stdout
+    else:
+        assert "pip install" not in output
+        assert f"result_summary/comparison/{args[0]}.py" in output
+
+
+def test_launcher_stops_when_conda_activation_fails(launcher, tmp_path):
+    result = launcher("run_squidpy_palla", batch=True, MOCK_CONDA_EXIT="7")
+    assert result.returncode == 7
+    assert "python " not in (tmp_path / "slurm_squidpy_palla.out").read_text()
+
+
+def test_launcher_preserves_python_failure_in_named_log(launcher, tmp_path):
+    result = launcher("run_squidpy_palla", batch=True, MOCK_PYTHON_EXIT="9")
+    assert result.returncode == 9
+    assert "mock stderr" in (tmp_path / "slurm_squidpy_palla.out").read_text()
+
+
+def test_launcher_keeps_venv_independent_of_conda(launcher, tmp_path):
+    python = tmp_path / "local_env" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("#!/bin/bash\necho 'venv python called'\n", encoding="utf-8", newline="\n")
+    python.chmod(0o755)
+    result = launcher("run_squidpy_palla", "--venv", python.parent.parent.as_posix(),
+                      CONDA_SH="/missing/conda.sh")
+    assert result.returncode == 0, result.stdout + result.stderr
+    output = (tmp_path / "slurm_squidpy_palla.out").read_text()
+    assert "venv python called" in output
+    assert "Conda initialized" not in output
 
 
 def images():

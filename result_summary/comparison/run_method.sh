@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=comparison
-#SBATCH --output=slurm_comparison_%j.out
+#SBATCH --output=/dev/null
 #SBATCH --cpus-per-task=32
 #SBATCH --time=48:0:0
 #SBATCH --mem=60G
@@ -13,10 +13,34 @@
 #          run_cytocommunity_hu, run_trimnn_yu
 # Then:    compare_predictions
 # Optional: compare_predictions --permutations 100
+# Logs: slurm_<method>.out and slurm_prediction_<method>.out, overwritten on rerun.
 
 set -e
 SCRIPT=${1:?Use setup, or a method script name}
 shift
+
+# Slurm reads its directives before shell arguments, so name the log here.
+LOG_NAME=${SCRIPT#run_}
+if [[ "$SCRIPT" == compare_predictions ]]; then
+    LOG_NAME=prediction
+    IN_METHODS=false
+    for argument in "$@"; do
+        case "$argument" in
+            --methods) IN_METHODS=true ;;
+            --*) IN_METHODS=false ;;
+            *) if [[ "$IN_METHODS" == true ]]; then LOG_NAME+="_$argument"; fi ;;
+        esac
+    done
+    if [[ "$LOG_NAME" == prediction ]]; then LOG_NAME=prediction_all; fi
+fi
+if [[ "$SCRIPT" != setup && -n "${SLURM_JOB_ID:-}" ]]; then
+    exec > "slurm_${LOG_NAME}.out" 2>&1
+else
+    exec > >(tee "slurm_${LOG_NAME}.out") 2>&1
+fi
+export PYTHONUNBUFFERED=1
+printf 'Running %s\n' "$SCRIPT"
+
 PYTHON=python
 if [[ "${1:-}" == --venv ]]; then
     VENV=${2:?Provide the existing venv folder}
@@ -27,7 +51,8 @@ if [[ "${1:-}" == --venv ]]; then
     fi
     shift 2
 else
-    eval "$(conda shell.bash hook)"
+    CONDA_SH=${CONDA_SH:-/sci/labs/miri.adler/rachel.broner/miniforge3/etc/profile.d/conda.sh}
+    source "$CONDA_SH"
     if [[ "$SCRIPT" == setup ]]; then
         conda env list | grep -q "^comparison_env " || conda create -y --name comparison_env python=3.12
     fi

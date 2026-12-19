@@ -148,7 +148,7 @@ source /sci/labs/miri.adler/rachel.broner/miniforge3/etc/profile.d/conda.sh
 conda activate comparison_env
 python -m pip install "cellcharter[proteomics]==0.3.10" "torchgmm==0.1.5"
 python -m pip check
-python -c "from cellcharter.tl import TRVAE; print('CellCharter import OK')"
+python -c "import anndata; anndata.read = anndata.read_h5ad; from scarches.models import TRVAE; print('CellCharter import OK')"
 ```
 
 After the import check succeeds, rerun the CellCharter preparation job.

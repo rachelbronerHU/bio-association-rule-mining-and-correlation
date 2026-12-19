@@ -53,6 +53,8 @@ def prepare(cells):
 
 
 def features(prepared, fovs, train):
+    import anndata
+    anndata.read = anndata.read_h5ad  # scArches 0.6.1 imports this name, removed in newer anndata.
     import cellcharter as cc
     import torch
 

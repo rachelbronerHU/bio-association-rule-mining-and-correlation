@@ -13,6 +13,7 @@ result_summary/*/summary_downloads/
 result_summary/*/param_runs/
 result_summary/known_biology/*
 result_summary/label_prediction/output/*
+result_summary/label_prediction/output_old/*
 
 
 visualization/notebooks/reports

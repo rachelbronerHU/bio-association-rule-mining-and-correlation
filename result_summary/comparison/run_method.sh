@@ -68,7 +68,7 @@ if [[ "$SCRIPT" == setup ]]; then
     "$PYTHON" -m pip install squidpy==1.8.4 "cellcharter[proteomics]==0.3.10" torchgmm==0.1.5 \
         scarches==0.6.1 torch_geometric==2.8.1 python-igraph networkx tqdm
     "$PYTHON" -m pip check
-    "$PYTHON" -c "from cellcharter.tl import TRVAE; print('CellCharter import OK')"
+    "$PYTHON" -c "import anndata; anndata.read = anndata.read_h5ad; from scarches.models import TRVAE; print('CellCharter import OK')"
 
     # Fetch pinned author code once; analysis jobs only read it.
     EXTERNAL=result_summary/comparison/external

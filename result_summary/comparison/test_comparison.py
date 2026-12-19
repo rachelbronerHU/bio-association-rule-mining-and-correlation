@@ -86,7 +86,7 @@ def test_launcher_initializes_conda_and_overwrites_named_log(launcher, tmp_path,
     if args[0] == "setup":
         assert "pip install" in output
         assert "cellcharter[proteomics]==0.3.10 torchgmm==0.1.5" in output
-        assert "from cellcharter.tl import TRVAE" in output
+        assert "from scarches.models import TRVAE" in output
         assert "Conda initialized" in result.stdout
     else:
         assert "pip install" not in output
@@ -662,7 +662,8 @@ def test_cellcharter_encoder_and_niches_fit_only_training_biopsies(cuda_availabl
                           gr=SimpleNamespace(aggregate_neighbors=aggregate))
     torch = SimpleNamespace(manual_seed=lambda seed: None,
                             cuda=SimpleNamespace(is_available=lambda: cuda_available))
-    with patch.dict(sys.modules, {"cellcharter": api, "torch": torch}), \
+    with patch.dict(sys.modules, {"cellcharter": api, "torch": torch,
+                                  "anndata": SimpleNamespace(read_h5ad=None)}), \
          patch.object(cellcharter, "CLUSTER_COUNTS", (3, 6)), \
          patch.object(cellcharter, "CLUSTER_MAX_RUNS", 4), \
          patch.object(cellcharter, "CLUSTER_CONVERGENCE_TOL", 0.02), \

@@ -524,8 +524,8 @@ def trajectory(scope, start='Control', end='Severe', num=5, width=0.1):
 
     The line runs between the two farthest FOVs, along it, of those within `width` of it; the picks
     are the FOVs nearest `num` evenly spaced points on it, each at least half a step from the earlier
-    picks, ordered by PC1, left to right. Distances are taken with each component scaled to its range,
-    as the square PCA plot shows them.
+    picks, ordered along the line from the `start` side to the `end` side. Distances are taken with each
+    component scaled to its range, as the square PCA plot shows them.
     Returns (the FOVs, the line's two ends in PC1, PC2).
     """
     coords = scope.coords
@@ -547,7 +547,7 @@ def trajectory(scope, start='Control', end='Severe', num=5, width=0.1):
             far[np.linalg.norm(pts - pts[i], axis=1) < gap] = np.inf
         if np.isfinite(far.min()):
             picked.append(far.argmin())
-    picked = coords.iloc[picked].sort_values('PC1')['FOV'].tolist()
+    picked = coords['FOV'].iloc[sorted(picked, key=lambda i: along[i])].tolist()
     return picked, np.array([origin + low * way, origin + high * way]) * scale
 
 
@@ -607,7 +607,8 @@ def outliers(scope, k=3, components=('PC1', 'PC2')):
 
 
 def closest_pair(scope):
-    """Two FOVs sitting together in the plot, with empty space around them.
+    """Two FOVs sitting together in the plot, with empty space around them, distances measured with each
+    PC scaled to its range.
 
     Skips FOVs where no rule fired (they all land on the same point) and pairs from one
     patient (two FOVs of a biopsy look alike whatever the method does). Of the rest,
@@ -620,7 +621,8 @@ def closest_pair(scope):
     patient = coords['PatientID'].to_numpy()
     active = (mat.reindex(fovs).nunique(axis=1) > 1).to_numpy()
 
-    D = squareform(pdist(coords[['PC1', 'PC2']].to_numpy(dtype=float)))
+    points = coords[['PC1', 'PC2']].to_numpy(dtype=float)
+    D = squareform(pdist(points / np.ptp(points, axis=0)))   # each PC as a share of its range, as the plot shows it
     np.fill_diagonal(D, np.inf)
     space = D.copy()                       # untouched, for measuring the empty ring
 
@@ -628,8 +630,7 @@ def closest_pair(scope):
     D[:, ~active] = np.inf
     for i in range(len(fovs)):             # same patient is no evidence
         D[i, patient == patient[i]] = np.inf
-    span = coords['PC1'].max() - coords['PC1'].min()
-    D[(D < 0.015 * span) | (D > 0.035 * span)] = np.inf   # touching, but still two dots
+    D[(D < 0.015) | (D > 0.035)] = np.inf   # touching, but still two dots
 
     best = None
     for i in range(len(fovs)):

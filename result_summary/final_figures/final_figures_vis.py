@@ -24,6 +24,7 @@ WEAKEST = 0.5      # the |log2 lift| a network line is never drawn thinner than
 LONE = 0.3         # the dot area of a cell type with no rule, as a share of the others'
 BACKDROP, BACKDROP_SIZE = "#f0efeb", 0.5
 PALE, PALE_GREY = 0.3, "#c9c8c2"
+MAP_FRAME = "#a3a29c"
 TESTED_GAP = 0.8
 EDGE = 0.35
 RULE_SIZE = 2.5
@@ -161,7 +162,7 @@ def _fov_map(ax, cells, colors, dot, scale_um, scale_font, colored=None):
     ax.set(xticks=[], yticks=[], aspect="equal")
     ax.invert_yaxis()
     for spine in ax.spines.values():
-        spine.set(color=GRID, linewidth=1)
+        spine.set(color=MAP_FRAME, linewidth=1)
 
 
 def fov_tags(n):

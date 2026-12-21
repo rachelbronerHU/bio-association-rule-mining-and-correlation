@@ -248,10 +248,12 @@ def test_neighborhood_training_is_unchanged_when_held_out_windows_change():
                              "T": [1, 2, 3, 4, 5, 6, 7, 8] * 3,
                              "B": [9, 8, 7, 6, 5, 4, 3, 2] * 3})
     with patch.object(neighborhoods, "N_NEIGHBORHOODS", 2):
-        first = neighborhoods.features(prepared, images(), ("A", "B"))
+        first, cells = neighborhoods.features(prepared, images(), ("A", "B"))
         prepared.loc[prepared["FOV"] == "h", ["T", "B"]] *= 10000
-        second = neighborhoods.features(prepared, images(), ("A", "B"))
+        second, _ = neighborhoods.features(prepared, images(), ("A", "B"))
     pd.testing.assert_frame_equal(first.loc[["A", "B"]], second.loc[["A", "B"]])
+    assert cells.columns.tolist() == ["FOV", "cell_ID", "biopsy", "niche"]
+    assert len(cells) == len(prepared)
 
 
 def test_outer_biopsy_outcome_cannot_select_its_own_prediction():
@@ -260,10 +262,10 @@ def test_outer_biopsy_outcome_cannot_select_its_own_prediction():
     table = pd.DataFrame({"feature": [-4, -3, -2, -1, 1, 2, 3, 4]}, index=people)
     builder = lambda train: table
     groups = pd.Series(people, index=people)
-    first, _ = cp.cross_validated_predictions(builder, side, groups)
+    first, *_ = cp.cross_validated_predictions(builder, side, groups)
     changed = side.copy()
     changed["p0"] = 1
-    second, _ = cp.cross_validated_predictions(builder, changed, groups)
+    second, *_ = cp.cross_validated_predictions(builder, changed, groups)
     assert first["p0"] == second["p0"]
 
 
@@ -432,7 +434,7 @@ def test_fixed_lasso_fits_features_once_per_person_without_inner_folds():
             members = set(people.index[people == person])
             assert not (members & set(train)) or members <= set(train)
         return table
-    chances, _ = cp.cross_validated_predictions(builder, side, people)
+    chances, *_ = cp.cross_validated_predictions(builder, side, people)
     assert len(seen) == people.nunique()
     assert chances.notna().all()
 
@@ -631,7 +633,7 @@ class MarkerData:
 
 @pytest.mark.parametrize("cuda_available", [False, True])
 def test_cellcharter_encoder_and_niches_fit_only_training_biopsies(cuda_available):
-    data = MarkerData(pd.DataFrame({"FOV": ["a", "b", "h"]}), np.array([[1.], [2.], [999.]]))
+    data = MarkerData(pd.DataFrame({"FOV": ["a", "b", "h"], "cell_ID": [1, 2, 3]}), np.array([[1.], [2.], [999.]]))
     fitted = []
     class Encoder:
         def __init__(self, training, **kwargs):
@@ -669,7 +671,8 @@ def test_cellcharter_encoder_and_niches_fit_only_training_biopsies(cuda_availabl
          patch.object(cellcharter, "CLUSTER_CONVERGENCE_TOL", 0.02), \
          patch.object(cellcharter, "NEIGHBOR_LAYERS", 2), \
          patch.object(cellcharter, "TRVAE_TRAIN_PARAMS", {"n_epochs": 37}):
-        result = cellcharter.features(data, images(), ("A", "B"))
+        result, cells = cellcharter.features(data, images(), ("A", "B"))
     assert fitted == [("encoder", ["a", "b"]), ("niches", ["a", "b"])]
     assert result.loc["A", 0] == 1
     assert result.loc["H", 1] == 1
+    assert cells["niche"].tolist() == [0, 1, 1]

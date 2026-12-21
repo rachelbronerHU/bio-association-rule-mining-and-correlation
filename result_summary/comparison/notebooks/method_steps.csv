@@ -1,0 +1,44 @@
+method,step,authors,ours,same,why
+squidpy,Input,One cell type per cell,"Our cell types, no Muscle",yes,Muscle is left out for every method
+squidpy,Graph,"Each cell to its 6 nearest cells (library default, used in their IMC tutorial)",Same,yes,
+squidpy,Score,"Pair edge count vs shuffled cell labels, as a z-score",Same function,yes,
+squidpy,Shuffles,"1,000","10,000",partly,More shuffles only make the z-score more precise
+squidpy,Normalization,none (default),none,yes,
+squidpy,One score per,Whole dataset (or pooled samples),Each image,partly,"We need a value per biopsy, so each image is scored on its own"
+squidpy,Per-biopsy features,None: the method is for looking at heatmaps,"Mean z-score over the biopsy's images, every ordered pair",no,"The authors define no features; the z-score is the method's own output"
+squidpy,Missing scores,Kept missing,Filled with the training-fold mean,partly,Happens when a type is absent; filled from training biopsies only
+cellcharter,Marker scaling,Scaled within each sample (a whole spleen),Scaled within each image,yes,The image plays the role of their sample
+cellcharter,Graph,Delaunay per sample,Delaunay per image,yes,
+cellcharter,Long links,Cut above the 99th percentile (one cut for all samples),Cut above the 99th percentile (one cut per image),partly,Images differ in cell density
+cellcharter,Encoder (trVAE),"2 x 128 hidden layers, 10 dimensions, one condition",Same; the mean of each cell's code is used,yes,The mean gives the same code on every run
+cellcharter,Neighbor mixing,"3 layers, mean",Same,yes,
+cellcharter,Number of niches,Chosen by eye from the stability curve (11 to 30 in their data),"Chosen automatically from 2 to 15 (most stable)",partly,"Choosing by eye is impossible in 53 folds; automatic choice may pick few niches"
+cellcharter,Clustering,"Gaussian mixture, best of repeated runs",Same,yes,
+cellcharter,Learned on,All samples,Training people only (in each fold),no,Keeps the held-out person out of learning
+cellcharter,Per-biopsy features,Niche share per sample,Niche share per biopsy,yes,
+neighborhoods,Cell types,All their cell types,"Our cell types, no Muscle",yes,Muscle is left out for every method
+neighborhoods,Window,"10 nearest cells, center included",Same,yes,
+neighborhoods,Window values,Counts (notebook),Counts,yes,
+neighborhoods,Clustering,"MiniBatch k-means, 10 groups",Same,yes,Only the library version differs
+neighborhoods,Learned on,All images of both groups,Training people only (in each fold),no,Keeps the held-out person out of learning
+neighborhoods,Per-biopsy features,Share of cells in each neighborhood,Same,yes,Their later classifier used cell-type shares inside each neighborhood
+cytocommunity,Graph,"k nearest cells, both ways, k = square root of mean cells per image",Same rule; k from training images,yes,
+cytocommunity,Cell input,One-hot cell type,"Same, no Muscle",yes,Muscle is left out for every method
+cytocommunity,Network,"Graph layer, 10-region pooling, classifier",Same; their pooling code unchanged,yes,
+cytocommunity,Training,"100 epochs, batch and rate set by their rule, beta 0.9",Same rule,yes,
+cytocommunity,Validation,"10 x 10-fold split by image (one person can be in train and test)",Leave one person out,no,Stricter: no image of the test person is seen
+cytocommunity,Repeats,100 models,10 seeds per held-out person,partly,Follows from the different validation
+cytocommunity,Score per,Image,Biopsy (mean over its images and seeds),partly,Our outcome is per biopsy
+cytocommunity,Regions shown,Vote over all 100 models,One model (first seed) per held-out person,no,Region maps here are not their final voted regions
+triangles,Graph,"Delaunay triangles, long-edge pruning optional",Their code with pruning on,yes,
+triangles,Motif size,"1 to 4 cells, separately (3 was best with exact counts)",3 cells only,partly,Their own 4-cell result was weaker
+triangles,Counting,Exact for 3 cells; the neural network only for 4+,Their exact counter,yes,The network estimates counts only for larger motifs
+triangles,Motifs kept,"29 most common (29 = their number of cell types)",29 most common in training images,yes,We have 30 cell types; they also tried 100
+triangles,Per-sample features,"Dense rank of counts, scaled 0 to 1","Same, ranked within each image, mean per biopsy",yes,
+triangles,Learned on,Not stated,Training people only (in each fold),partly,Keeps the held-out person out of learning
+rules,Rules,"Our main paper: rules mined per image with FDR, as in the main analysis",Same rule files,yes,
+rules,Rule kinds,"Attract and avoid, up to 3 cell types",Same,yes,
+rules,Feature,Several options searched (main prediction notebook),Mean lift over the biopsy's images,partly,One fixed choice for the comparison: no search
+rules,Rules kept,Several cutoffs searched,In at least 30% of training biopsies,partly,One fixed choice for the comparison: no search
+rules,Model,"Ridge, lasso, random forest searched",Fixed lasso (same as every method),partly,Same model for every method
+composition,Features,Standard baseline: share of each cell type,"Share of each cell type per biopsy, no Muscle",yes,Shows what is gained beyond which cells are present

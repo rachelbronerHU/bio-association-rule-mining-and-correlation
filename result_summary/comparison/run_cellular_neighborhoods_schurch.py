@@ -32,7 +32,7 @@ def features(prepared, fovs, train):
     counts = cells.drop(columns=["FOV", "cell_ID"])
     model = MiniBatchKMeans(n_clusters=N_NEIGHBORHOODS, n_init=N_INIT, random_state=RANDOM_STATE)
     model.fit(counts.loc[biopsy.isin(train)])
-    return common.neighborhood_table(cells["FOV"], model.predict(counts), fovs)
+    return common.neighborhood_table(cells["FOV"], cells["cell_ID"], model.predict(counts), fovs)
 
 
 def main():

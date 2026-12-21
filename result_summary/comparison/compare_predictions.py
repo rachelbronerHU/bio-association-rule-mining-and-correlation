@@ -116,14 +116,17 @@ def feature_builder(method, cells, fovs, rules):
 def cross_validated_predictions(features, side, people):
     """Fit the configured method once per held-out person, keeping all their biopsies out."""
     chances = pd.Series(index=side.index, dtype=float)
-    held_out_features = []
+    held_out_features, held_out_cells = [], []
     for train, test in ps.person_folds(side, people):
-        table = features(tuple(train))
+        found = features(tuple(train))
+        table, cells = found if isinstance(found, tuple) else (found, None)
         chances.loc[test] = predict_biopsies(table, train, side, test)
         for biopsy in test:
             held_out_features.extend({"biopsy": biopsy, "feature": str(feature), "value": value}
                                      for feature, value in table.loc[biopsy].items())
-    return chances, held_out_features
+        if cells is not None:
+            held_out_cells.append(cells[cells["biopsy"].isin(test)].assign(held_out_person=people[test[0]]))
+    return chances, held_out_features, held_out_cells
 
 
 def group_counts(actual, predicted, positive, negative):
@@ -171,7 +174,7 @@ def run(methods, permutations=0):
                 if not found["PatientID"].astype(str).reindex(side.index).eq(people).all():
                     raise ValueError("CytoCommunity PatientID groups do not match the current data.")
                 chances = found["chance"].reindex(side.index)
-                choices, values = dict.fromkeys(side.index, "authors' supervised model"), []
+                choices, values, niches = dict.fromkeys(side.index, "authors' supervised model"), [], []
                 def repeat(labels):
                     scores, _ = cyto.run(prediction, labels=labels)
                     scores = scores.set_index("biopsy")["chance"]
@@ -179,7 +182,7 @@ def run(methods, permutations=0):
             else:
                 features = feature_builder(method, selected_cells, images,
                                            ps.rules_for(prediction, rules) if rules is not None else None)
-                chances, values = cross_validated_predictions(features, side, people)
+                chances, values, niches = cross_validated_predictions(features, side, people)
                 description = MODEL
                 if method == "rules":
                     description += f"; {rules_ours.description()}"
@@ -202,6 +205,8 @@ def run(methods, permutations=0):
             pd.DataFrame(predictions).to_csv(common.output_path(f"{prefix}_biopsies"), index=False)
             pd.DataFrame(feature_rows, columns=["prediction", "method", "biopsy", "feature", "value"]).to_csv(
                 common.output_path(f"{prefix}_features"), index=False)
+            if niches:
+                pd.concat(niches).assign(prediction=name).to_csv(common.output_path(f"{prefix}_cells"), index=False)
             score_path = common.output_path(f"{prefix}_scores")
             pd.DataFrame([row]).to_csv(score_path, index=False)
             if permutations:

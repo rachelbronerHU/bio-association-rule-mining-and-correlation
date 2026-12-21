@@ -2,6 +2,7 @@
 import os
 import sys
 
+import numpy as np
 import pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -45,11 +46,15 @@ def biopsy_people(fovs):
     return fovs.groupby("biopsy")["PatientID"].first().astype(str)
 
 
-def neighborhood_table(images, labels, fovs):
-    """Biopsy x niche: fraction of that biopsy's cells assigned to each niche."""
-    biopsy = pd.Series(images).map(fovs.set_index("FOV")["biopsy"])
-    counts = pd.crosstab(biopsy.to_numpy(), pd.Series(labels).to_numpy())
-    return counts.div(counts.sum(axis=1), axis=0).reindex(biopsy_labels(fovs).index, fill_value=0)
+def neighborhood_table(images, cell_ids, labels, fovs):
+    """Biopsy x niche fractions, and each cell's niche."""
+    biopsy = pd.Series(images).map(fovs.set_index("FOV")["biopsy"]).to_numpy()
+    labels = np.asarray(labels)
+    counts = pd.crosstab(biopsy, labels)
+    table = counts.div(counts.sum(axis=1), axis=0).reindex(biopsy_labels(fovs).index, fill_value=0)
+    cells = pd.DataFrame({"FOV": np.asarray(images), "cell_ID": np.asarray(cell_ids),
+                          "biopsy": biopsy, "niche": labels})
+    return table, cells
 
 
 def output_path(name, extension="csv"):

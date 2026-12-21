@@ -75,11 +75,20 @@ Each completed method/prediction pair is saved immediately to separate files:
 - `prediction_<method>_<prediction>_biopsies.csv`: biopsy, PatientID, groups, score and correctness.
 - `prediction_<method>_<prediction>_scores.csv`: group correct/total counts, percentages, balanced accuracy and AUC.
 - `prediction_<method>_<prediction>_features.csv`: held-out biopsy features; empty for CytoCommunity.
+- `prediction_<method>_<prediction>_cells.csv`: Schürch and CellCharter only; each held-out cell's niche from the fold that held out its person.
 
 Separate `--methods` runs do not overwrite other methods. Base results are saved
 before optional permutation testing; its p-value is added when the test completes.
 An interrupted method still needs to be rerun. A new run of the same method and
 prediction intentionally replaces that pair's files.
+
+## Method notebooks
+
+`notebooks/` has one notebook per method. Each shows what preparation saved: the
+authors' pipeline next to ours (from `notebooks/method_steps.csv`), one example image,
+what the method found in it, and the biopsy table prediction will use. Their
+"From prediction" sections read the `prediction_*` files once `compare_predictions`
+has run. Shared code is in `comparison_vis.py`. The CellCharter notebook needs `anndata`.
 
 ## Configuration
 

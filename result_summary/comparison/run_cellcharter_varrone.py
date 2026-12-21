@@ -78,7 +78,7 @@ def features(prepared, fovs, train):
                                model_params={"random_state": RANDOM_STATE, "trainer_params": trainer})
     niches.fit(data[training].copy())
     labels = niches.predict(data)
-    return common.neighborhood_table(data.obs["FOV"], labels, fovs)
+    return common.neighborhood_table(data.obs["FOV"], data.obs["cell_ID"], labels, fovs)
 
 
 def main():

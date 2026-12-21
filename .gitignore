@@ -14,6 +14,7 @@ result_summary/*/param_runs/
 result_summary/known_biology/*
 result_summary/label_prediction/output/*
 result_summary/label_prediction/output_old/*
+result_summary/comparison/outputs/
 
 draft/
 

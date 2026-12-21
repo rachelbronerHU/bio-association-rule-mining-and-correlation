@@ -190,7 +190,7 @@ def load(result_csv_path=None, load_max_items=4, dataset="MIBIGutCsv"):
 def _fov_labels(cells, fovs):
     """One row per FOV holding everything we might colour a PCA by.
 
-    'Region' is the tissue region most of that FOV's cells sit in.
+    'Region' is the tissue region most of that FOV's cells sit in, 'Cell count' how many cells it has.
     """
     cols = (['FOV', 'Organ', 'Biopsy', 'PatientID', 'Pathological score', 'Clinical score', 'condition']
             + list(dh.METADATA_COLS))
@@ -203,6 +203,7 @@ def _fov_labels(cells, fovs):
         labels = labels.merge(share.idxmax(axis=1).rename('Region'),
                               left_on='FOV', right_index=True, how='left')
     labels['Region'] = labels['Region'].fillna('Unknown') if 'Region' in labels else 'Unknown'
+    labels['Cell count'] = labels['FOV'].map(cells.groupby('fov').size())
     return labels
 
 

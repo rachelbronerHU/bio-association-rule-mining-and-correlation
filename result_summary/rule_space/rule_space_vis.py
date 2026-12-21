@@ -285,7 +285,7 @@ def plot_pca_scatter(df_pca, explained_variance, color_by, subtitle=None,
     title = _titled(f"PCA colored by {color_by}", scope)
     if len(ordered) > max_legend:
         title += f"  ({len(ordered)} values, too many to list)"
-    else:
+    elif not numeric:
         ax.legend(title=color_by, fontsize=9, title_fontsize=10,
                   bbox_to_anchor=(1.02, 1), loc="upper left", frameon=True)
     # Inside a panel the figure is shared, so the title has to sit on the axes.

@@ -15,6 +15,7 @@ result_summary/known_biology/*
 result_summary/label_prediction/output/*
 result_summary/label_prediction/output_old/*
 
+draft/
 
 visualization/notebooks/reports
 # Logs

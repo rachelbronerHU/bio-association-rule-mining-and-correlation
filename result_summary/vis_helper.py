@@ -674,9 +674,9 @@ def draw_fired_share(ax, share):
     ax.barh(rows, percent, height=0.6, color=PC_TINT)
     for row, value in zip(rows, percent):
         ax.annotate(f"{value:.0f}%", (value, row), xytext=(3, 0), textcoords="offset points", va="center",
-                    color=INK, fontsize=0.8 * plt.rcParams["font.size"])
+                    color=INK)
     ax.set(xlim=(0, 100), xticks=[0, 50, 100], xlabel="% of FOVs")
-    ax.set_title("FOVs with the rule", fontsize=plt.rcParams["font.size"], color=INK)
+    ax.set_title("FOVs with the rule", color=INK)
     bare_rows(ax)
 
 

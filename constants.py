@@ -19,7 +19,8 @@ DEBUG_FOVS_PER_GROUP = 10
 WEIGHTING = Weighting(_os.environ.get("WEIGHTING", Weighting.WEIGHTED.value))
 METHOD = Method(_os.environ.get("METHOD", Method.KNN_R.value))
 
-MAX_ITEMS_PER_RULE = int(_os.environ.get("MAX_ITEMS_PER_RULE", 3))
+RADIUS = float(_os.environ.get("RADIUS", 25.0))
+
 WORKERS = None if DEBUG else _os.cpu_count()   # None runs in this process
 
 # Cell types whose labels stay put while shuffling, so the tissue keeps its structure.
@@ -74,7 +75,7 @@ RESULTS_PLOTS_DIR = RESULTS_ALGO_DIR + 'plots/'
 SETTINGS = Settings(
     weighting=WEIGHTING,
     method=METHOD,
-    radius=25.0,
+    radius=RADIUS,
     k_neighbors=24,
     min_support=0.01,
     min_lift=1.2,

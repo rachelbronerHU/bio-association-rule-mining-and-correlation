@@ -20,7 +20,7 @@ WEIGHTING = Weighting(_os.environ.get("WEIGHTING", Weighting.WEIGHTED.value))
 METHOD = Method(_os.environ.get("METHOD", Method.KNN_R.value))
 
 MAX_ITEMS_PER_RULE = int(_os.environ.get("MAX_ITEMS_PER_RULE", 3))
-RADIUS = float(_os.environ.get("RADIUS", 25))
+RADIUS = float(_os.environ.get("RADIUS", RADIUS_DEFAULT))
 
 WORKERS = None if DEBUG else _os.cpu_count()   # None runs in this process
 
@@ -58,6 +58,7 @@ COSMX_TO_MIBI = {
 RESULTS_BASE_DIR = 'results/'
 RESULTS_DIR = RESULTS_BASE_DIR + ('debug_run/' if DEBUG else 'full_run/')
 
+RADIUS_DEFAULT = 25.0  # the default radius used in the paper, for reference in run names
 # The method is in the name so a CN run and a KNN_R run do not overwrite each other
 if LABELS_KEPT_FIXED and len(LABELS_KEPT_FIXED) > 0:
     run_name = f"{WEIGHTING.value}_{METHOD.value}_{MAX_ITEMS_PER_RULE}_items_fixed_{'-'.join(LABELS_KEPT_FIXED)}"
@@ -65,6 +66,8 @@ else:
     run_name = f"{WEIGHTING.value}_{METHOD.value}_{MAX_ITEMS_PER_RULE}_items"
 if DATASET != "MIBIGutCsv":
     run_name = f"{DATASET}_{run_name}"
+if RADIUS != RADIUS_DEFAULT:
+    run_name = f"{run_name}_radius{RADIUS}"
 
 RESULTS_ALGO_DIR = RESULTS_DIR + run_name + '/'
 RESULTS_DATA_DIR = RESULTS_ALGO_DIR + 'data/'

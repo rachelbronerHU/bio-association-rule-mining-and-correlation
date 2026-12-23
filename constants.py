@@ -19,7 +19,8 @@ DEBUG_FOVS_PER_GROUP = 10
 WEIGHTING = Weighting(_os.environ.get("WEIGHTING", Weighting.WEIGHTED.value))
 METHOD = Method(_os.environ.get("METHOD", Method.KNN_R.value))
 
-RADIUS = float(_os.environ.get("RADIUS", 25.0))
+MAX_ITEMS_PER_RULE = int(_os.environ.get("MAX_ITEMS_PER_RULE", 3))
+RADIUS = float(_os.environ.get("RADIUS", 25))
 
 WORKERS = None if DEBUG else _os.cpu_count()   # None runs in this process
 

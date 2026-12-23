@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from constants import (
+    COSMX_DISPLAY_NAMES,
     COSMX_TO_MIBI,
     COSMX_UM_PER_PX,
     DATASET,
@@ -118,11 +119,11 @@ def load_mibi_gut():
 
 
 def load_ibd_cosmx():
-    """The CosMx IBD cells in microns with MIBI cell-type names, and a function that adds
+    """The CosMx IBD cells in microns with MIBI and clearer subtype names, and a function that adds
     each FOV's sample and condition to rules."""
     cells = pd.read_parquet(os.path.join(os.getcwd(), IBD_COSMX_DIR_PATH, "cells.parquet"))
     cells["fov"] = cells["sample"] + "_" + cells["fov"].astype(str)
-    cells["cell_type"] = cells["cell_type"].replace(COSMX_TO_MIBI)
+    cells["cell_type"] = cells["cell_type"].replace(COSMX_TO_MIBI).replace(COSMX_DISPLAY_NAMES)
     cells[["x", "y"]] *= COSMX_UM_PER_PX
 
     unnamed = cells["cell_type"].isna().sum()

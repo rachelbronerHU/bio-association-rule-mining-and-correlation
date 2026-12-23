@@ -20,6 +20,7 @@ WEIGHTING = Weighting(_os.environ.get("WEIGHTING", Weighting.WEIGHTED.value))
 METHOD = Method(_os.environ.get("METHOD", Method.KNN_R.value))
 
 MAX_ITEMS_PER_RULE = int(_os.environ.get("MAX_ITEMS_PER_RULE", 3))
+RADIUS_DEFAULT = 25.0  # the default radius used in the paper, for reference in run names
 RADIUS = float(_os.environ.get("RADIUS", RADIUS_DEFAULT))
 
 WORKERS = None if DEBUG else _os.cpu_count()   # None runs in this process
@@ -55,10 +56,46 @@ COSMX_TO_MIBI = {
     "Fibroblasts": "Fibroblast",
 }
 
+# Readable one-to-one names, applied after COSMX_TO_MIBI; every subtype stays distinct.
+# Garrido-Trigo et al., Nat Commun 14, 4506 (2023), doi:10.1038/s41467-023-40156-6.
+# Supplement: 41467_2023_40156_MOESM1_ESM.pdf; page numbers below are PDF pages.
+COSMX_DISPLAY_NAMES = {
+    # Main paper p. 2, Results: S1 (lamina propria); Supplementary Table 5, p. 107: S1 fibroblasts.
+    "S1": "Lamina propria fibroblasts (S1)",
+    # Supplementary Figure 6c, p. 10, caption: S2a and S2b pericryptal fibroblasts.
+    "S2a": "Pericryptal fibroblasts (S2a)",
+    # Supplementary Figure 6c, p. 10, caption: S2a and S2b pericryptal fibroblasts.
+    "S2b": "Pericryptal fibroblasts (S2b)",
+    # Main paper p. 2, Results: S3 (submucosal); Supplementary Table 5, p. 107: S3 fibroblasts.
+    "S3": "Submucosal fibroblasts (S3)",
+    # Supplementary Table 5, p. 108, stromal subset: Fibroblastic reticular cells (FRCs).
+    "FRCs": "Fibroblastic reticular cells",
+    # Supplementary Table 5, p. 108, stromal subset: Glial cells.
+    "Glia": "Glial cells",
+    # Supplementary Table 5, p. 107, epithelial subset: Paneth-like cells.
+    "Paneth-like": "Paneth-like epithelial cells",
+    # Supplementary Table 5, p. 108, B/plasma subset: Cycling cells (PC and B cells).
+    "Cycling cells": "Cycling B/plasma cells",
+    # Supplementary Figure 1b, p. 1, Myeloid cells legend: Cycling myeloid.
+    "Cycling myeloid": "Cycling myeloid cells",
+    # Supplementary Table 5, p. 109, T-cell subset: DN TNF and DN EOMES both have CD8-CD4- markers.
+    "DN": "CD4-/CD8- T cells",
+    # Supplementary Table 5, p. 109, T-cell subset: MAIT; retain the paper's abbreviation.
+    "MAIT": "MAIT T cells",
+    # Supplementary Table 5, p. 109, T-cell subset: GD IEL, with TRDC and TRGC1 markers.
+    "gd IEL": "Gamma-delta T cells (IEL)",
+    # Supplementary Table 5, p. 108, T-cell subset: CCL20 T cells, with CCL20 among their markers.
+    "T cells CCL20": "CCL20-expressing T cells",
+    # Supplementary Figure 1b, p. 1: Ribhi T cells; Table 5, p. 107 defines Ribhi as ribosomal high.
+    "Ribhi T cells": "Ribosomal-high T cells",
+    # Supplementary Figure 1b, p. 1: MT T cells; Table 5, p. 107 defines MT by high mitochondrial genes.
+    "MT T cells": "Mitochondrial-high T cells",
+}
+# Keep ILC4: Figure 1b (p. 1) uses ILC4, but Table 5 (p. 109) lists ILC3; no correction is assumed.
+
 RESULTS_BASE_DIR = 'results/'
 RESULTS_DIR = RESULTS_BASE_DIR + ('debug_run/' if DEBUG else 'full_run/')
 
-RADIUS_DEFAULT = 25.0  # the default radius used in the paper, for reference in run names
 # The method is in the name so a CN run and a KNN_R run do not overwrite each other
 if LABELS_KEPT_FIXED and len(LABELS_KEPT_FIXED) > 0:
     run_name = f"{WEIGHTING.value}_{METHOD.value}_{MAX_ITEMS_PER_RULE}_items_fixed_{'-'.join(LABELS_KEPT_FIXED)}"

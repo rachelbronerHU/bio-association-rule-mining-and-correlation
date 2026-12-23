@@ -9,7 +9,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from constants import COSMX_TO_MIBI, COSMX_UM_PER_PX
+from constants import COSMX_DISPLAY_NAMES, COSMX_TO_MIBI, COSMX_UM_PER_PX
 
 
 # ---------------------------------------------------------------------------
@@ -92,11 +92,11 @@ COSMX_LINEAGE_TO_POPULATION = {"epi": "Epithel", "stroma": "Stroma",
 
 
 def _load_ibd_cosmx(data_dir):
-    """The CosMx IBD cells with MIBI cell-type names, population and x_um / y_um inside their FOV, and one
+    """The CosMx IBD cells with MIBI and clearer subtype names, population and x_um / y_um inside their FOV, and one
     row per FOV with its sample (as Biopsy and PatientID), condition and Organ (all Colon)."""
     cells = pd.read_parquet(os.path.join(data_dir, "cells.parquet")).dropna(subset=["cell_type"])
     cells["fov"] = cells["sample"] + "_" + cells["fov"].astype(str)
-    cells["cell type"] = cells["cell_type"].replace(COSMX_TO_MIBI)
+    cells["cell type"] = cells["cell_type"].replace(COSMX_TO_MIBI).replace(COSMX_DISPLAY_NAMES)
     cells["x_um"] = cells["x_local"] * COSMX_UM_PER_PX
     cells["y_um"] = cells["y_local"] * COSMX_UM_PER_PX
     cells["population"] = cells["lineage"].map(COSMX_LINEAGE_TO_POPULATION)

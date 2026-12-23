@@ -12,7 +12,7 @@ from matplotlib.patches import Circle, FancyArrowPatch, Patch, Polygon, Rectangl
 from matplotlib.ticker import MaxNLocator
 from matplotlib.transforms import Bbox, blended_transform_factory, offset_copy
 
-from vis_helper import (_category_colors, _cell_handles, save_figure, rule_name, draw_lift_ends,
+from vis_helper import (_category_colors, _cell_handles, save_figure, cell_name, rule_name, draw_lift_ends,
                         draw_fired_share, INK, GRID, ZERO, UP_ARROW, DOWN_ARROW, WARM, COOL, CLASS_COLORS, FOV_TAGS,
                         HAS_RULE, NO_RULE)
 
@@ -182,6 +182,7 @@ def _fov_map(ax, cells, colors, dot, scale_um, scale_font, colored=None):
     ax.scatter(cells["x_um"], cells["y_um"], s=dot * (400 / size) ** 2 * scale, linewidths=0, c=color.tolist())
     if scale_um:
         ax.plot([size - scale_um, size], [height, height], color=INK, lw=4, solid_capstyle="butt")
+    if scale_um and scale_font != 0:
         ax.annotate(f"{scale_um} µm", (size, height), xytext=(0, 4), textcoords="offset points",
                     ha="right", va="bottom", color=INK, fontsize=scale_font)
     ax.set(xticks=[], yticks=[], aspect="equal")
@@ -281,7 +282,7 @@ def plot_fov_maps(cells, fovs, cell_colors, key, width, font_size, dot=10, scale
 
     key  : the cell types named in the cell type key, in its order, in `key_columns` columns; no key when None.
     dot  : cell dot area on a 400 um map of PANEL_INCHES; larger maps get smaller dots.
-    scale_font : font size of the scale bar's label; `font_size` when None.
+    scale_font : font size of the scale bar's label; `font_size` when None, no label when 0.
     gap_after : a blank space after this many maps; none when None.
     tags : the corner triangle colours, one per map; `fov_tags` when None, no triangles when empty.
     stages : the stage of each map, shown as a bottom left triangle in its `stage_colors`; none when None.
@@ -463,13 +464,13 @@ def _rule_key(ax, rule, colors, under=False):
         for line, cell_type in enumerate(rule):
             for x, color in zip([0.5, 1.7], _shade(colors[cell_type], [1, 0])):
                 ax.scatter([0], [0.5], s=(0.8 * size) ** 2, linewidths=0, c=[color], transform=at(x, line))
-            ax.text(0, 0.5, cell_type, va="center", transform=at(2.7, line))
+            ax.text(0, 0.5, cell_name(cell_type), va="center", transform=at(2.7, line))
         ax.set(xlim=(0, 1), ylim=(0, 1))
         ax.axis("off")
         return
     for row, cell_type in enumerate(rule):
         ax.scatter([0, 1], [row, row], s=(0.8 * size) ** 2, linewidths=0, c=_shade(colors[cell_type], [1, 0]))
-        ax.text(1.7, row, cell_type, va="center")
+        ax.text(1.7, row, cell_name(cell_type), va="center")
     ax.set(xlim=(-0.6, 6), ylim=(len(rule) + 0.5, -1.5))
     ax.axis("off")
 

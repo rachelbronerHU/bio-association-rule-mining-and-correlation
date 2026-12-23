@@ -13,6 +13,8 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 
+from constants import COSMX_DISPLAY_NAMES
+
 # Stage colors for the fingerprint strips: the same green -> amber -> red climb as
 # PCA_STAGE_COLORS below, one step lighter so a strip stays quiet behind the heatmap.
 _STAGE_PALETTE = {
@@ -680,10 +682,15 @@ def draw_fired_share(ax, share):
     bare_rows(ax)
 
 
+def cell_name(cell):
+    """A readable display name; stored cell types remain the keys for analysis and colours."""
+    return COSMX_DISPLAY_NAMES.get(cell, cell)
+
+
 def rule_name(rule, kind="attracts"):
     """`rule` ('centre -> neighbour' or (centre, neighbour)) with its kind's arrow: → attracts, ⊣ avoids."""
     parts = rule.split(" -> ") if isinstance(rule, str) else rule
-    return ARROWS[kind].join(parts)
+    return ARROWS[kind].join(", ".join(cell_name(cell) for cell in part.split(", ")) for part in parts)
 
 # A4 minus the summary's 1.8 cm margins: the width a full-width figure is given.
 TEXT_WIDTH = 6.85
@@ -1042,7 +1049,7 @@ def _add_scale_bar_50um(ax, x_max, y_max):
 def _cell_handles(cell_types, colors):
     return [plt.Line2D([0], [0], marker="o", color="w", markeredgecolor="none",
                        markerfacecolor=colors.get(ct, "black"),
-                       markersize=8, label=ct) for ct in cell_types]
+                       markersize=8, label=cell_name(ct)) for ct in cell_types]
 
 
 def plot_fov(fov_id, description, df_cells, df_fovs,

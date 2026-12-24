@@ -10,7 +10,7 @@ import data_helper as dh
 import rule_metrics as rm
 
 
-def state_tables(rules, cells, fovs, kinds=(rm.ATTRACTS, rm.AVOIDS)):
+def state_tables(rules, cells, fovs, kinds=(rm.ATTRACTS, rm.AVOIDS), fields=None):
     """Return all rule states, eligibility, and states masked by eligibility."""
     states = (
         rules.pivot(index="Clean_Rule", columns="FOV", values="state")
@@ -21,16 +21,16 @@ def state_tables(rules, cells, fovs, kinds=(rm.ATTRACTS, rm.AVOIDS)):
     definitions = rules.drop_duplicates("Clean_Rule").set_index("Clean_Rule")
     rule_items = {rule: (row["Antecedents"], row["Consequents"])
                   for rule, row in definitions.iterrows()}
-    eligible = rm.testable_fovs(rule_items, cells, kinds=kinds).reindex(
+    eligible = rm.testable_fovs(rule_items, cells, kinds=kinds, fields=fields).reindex(
         index=states.index, columns=states.columns, fill_value=False
     )
     return states, eligible, states.astype(float).where(eligible)
 
 
-def load_rules(include_muscle=False):
+def load_rules(include_muscle=False, result_csv_dir=None, dataset="MIBIGutCsv"):
     """Cells, FOVs, and the pairwise rules that pass FDR, without Muscle unless `include_muscle`."""
-    cells, fovs, _ = dh.load_spatial_data()
-    rules = dh.prepare_rules(dh.load_results(rule_max_items=dh.PAIRWISE_ITEMS, kind=None))
+    cells, fovs, _ = dh.load_spatial_data(dataset=dataset)
+    rules = dh.prepare_rules(dh.load_results(result_csv_dir, rule_max_items=dh.PAIRWISE_ITEMS, kind=None))
     rules = rules[rules["FOV"].isin(fovs["FOV"])]
     if not include_muscle:
         rules = rules[~rules["Clean_Rule"].str.contains("Muscle")]
@@ -76,7 +76,7 @@ def rule_metrics(item):
 
 def representative_fovs(rules, eligible, metadata, rule, organ, group_col,
                         groups, metric="Lift", state=None, include_no_rule=True,
-                        include_all_states=True, cells=None):
+                        include_all_states=True, cells=None, n_fovs=1):
     """Choose typical attraction, avoidance and eligible no-rule FOVs per group.
 
     ``state`` restricts the rule-bearing example to one direction. Otherwise both
@@ -85,6 +85,7 @@ def representative_fovs(rules, eligible, metadata, rule, organ, group_col,
     an honest companion to the prevalence plot, rather than showing hits only.
     With ``cells``, a no-rule field with too few patches or meetings to test the
     rule is shown only when no testable one is left.
+    ``n_fovs`` gives the maximum number of distinct examples per group and state.
     """
     info = metadata.drop_duplicates("FOV").set_index("FOV")
     fields = rm.Fields(cells) if cells is not None else None
@@ -128,16 +129,17 @@ def representative_fovs(rules, eligible, metadata, rule, organ, group_col,
             if candidates.empty:
                 continue
             values = pd.to_numeric(candidates[metric], errors="coerce")
-            index = ((values - values.median()).abs().idxmin()
-                     if values.notna().any() else candidates.index[0])
-            item = candidates.loc[index]
-            examples.append({
-                "rule": rule, "stage": group, "FOV": item["FOV"],
-                "state": int(item["state"]), "metric": item[metric],
-                "fdr": dh.rule_fdr(item),
-                "metrics": rule_metrics(item),
-                "antecedent_cells": ant, "consequent_cells": con, **items,
-            })
+            order = ((values - values.median()).abs().sort_values(kind="stable").index
+                     if values.notna().any() else candidates.index)
+            for index in order[:n_fovs]:
+                item = candidates.loc[index]
+                examples.append({
+                    "rule": rule, "stage": group, "FOV": item["FOV"],
+                    "state": int(item["state"]), "metric": item[metric],
+                    "fdr": dh.rule_fdr(item),
+                    "metrics": rule_metrics(item),
+                    "antecedent_cells": ant, "consequent_cells": con, **items,
+                })
 
         if include_no_rule:
             hit_fovs = set(current["FOV"])
@@ -152,13 +154,18 @@ def representative_fovs(rules, eligible, metadata, rule, organ, group_col,
                 cell_counts = metadata.set_index("FOV").reindex(no_rule)
                 count_col = next((column for column in ("Cell count", "cell_count", "n_cells")
                                   if column in cell_counts), None)
-                fov = (cell_counts[count_col] - cell_counts[count_col].median()).abs().idxmin() \
-                    if count_col else sorted(no_rule, key=str)[len(no_rule) // 2]
-                examples.append({
-                    "rule": rule, "stage": group, "FOV": fov,
-                    "state": 0, "metric": np.nan, "fdr": np.nan, "metrics": {},
-                    "antecedent_cells": ant, "consequent_cells": con, **items,
-                })
+                if count_col:
+                    order = ((cell_counts[count_col] - cell_counts[count_col].median()).abs()
+                             .sort_values(kind="stable").index)
+                else:
+                    ordered = np.asarray(sorted(no_rule, key=str))
+                    order = ordered[np.argsort(abs(np.arange(len(ordered)) - len(ordered) // 2), kind="stable")]
+                for fov in order[:n_fovs]:
+                    examples.append({
+                        "rule": rule, "stage": group, "FOV": fov,
+                        "state": 0, "metric": np.nan, "fdr": np.nan, "metrics": {},
+                        "antecedent_cells": ant, "consequent_cells": con, **items,
+                    })
     result = pd.DataFrame(examples)
     result.attrs["eligible_n"] = eligible_n
     return result

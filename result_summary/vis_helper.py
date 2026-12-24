@@ -22,6 +22,31 @@ _STAGE_PALETTE = {
     "Mild": "#F2AA4C", "Severe": "#DE6767", "Unknown": "#e3e2dc",
 }
 
+STAR_LEVELS = (0.05, 0.01, 0.001)
+STAR_COLORS = ("#6B3FA0", "#B56816")  # FDR, raw p only
+
+
+def stars(value, levels=STAR_LEVELS):
+    """One star per significance threshold passed."""
+    return "*" * sum(value <= level for level in levels) if pd.notna(value) else ""
+
+
+def significance_marks(table, levels=STAR_LEVELS, colors=STAR_COLORS):
+    """FDR stars take priority; otherwise show raw-p stars in the second color."""
+    corrected = table["fdr"].map(lambda value: stars(value, levels))
+    raw = table["p_value"].map(lambda value: stars(value, levels))
+    return pd.DataFrame({"label": corrected.where(corrected.ne(""), raw),
+                         "color": np.where(corrected.ne(""), colors[0], colors[1])})
+
+
+def significance_legend(fig, levels=STAR_LEVELS, colors=STAR_COLORS):
+    """The shared key for FDR and raw-p-only significance stars."""
+    handles = [plt.Line2D([], [], marker="$*$", linestyle="none", color=color, markersize=10, label=label)
+               for label, color in zip(("FDR", "raw p only"), colors)]
+    key = " · ".join(f"{'*' * (i + 1)} ≤ {level:g}" for i, level in enumerate(sorted(levels, reverse=True)))
+    return fig.legend(handles=handles, title=key, loc="lower center", ncol=2, frameon=False,
+                      fontsize=8, title_fontsize=8, bbox_to_anchor=(0.5, 0.0))
+
 
 def _prevalence_norm(df_pct, gamma=0.5):
     """Non-linear color norm so a few very-prevalent rules don't wash out the rest.

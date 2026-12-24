@@ -224,15 +224,15 @@ def _key(shown_cells, cell_colors, views):
             [dot(color, label) for color, label in role_key(parts)])
 
 
-def _frame(fig, box, organ, rule, subtitle, scope, keys, save, figure_dir):
+def _frame(fig, box, organ, rule, subtitle, scope, keys, save, figure_dir, title=None):
     """The three-level title, the two keys underneath, and the saved file."""
-    for handles, title, above in ((keys[0], "Cell type", _ROLE_BLOCK),
+    for handles, key_title, above in ((keys[0], "Cell type", _ROLE_BLOCK),
                                   (keys[1], None, 0.04)):
-        fig.legend(handles=handles, title=title, frameon=False, ncol=len(handles),
+        fig.legend(handles=handles, title=key_title, frameon=False, ncol=len(handles),
                    loc="lower center", bbox_to_anchor=(0.5, above / box.height),
                    fontsize=8.5, title_fontsize=9)
 
-    fig.suptitle(f"{organ} · {rule.replace(' -> ', ' → ')}", fontsize=13,
+    fig.suptitle(title or f"{organ} · {rule.replace(' -> ', ' → ')}", fontsize=13,
                  y=1 - 0.30 / box.height)
     fig.text(0.5, 1 - 0.58 / box.height, subtitle, ha="center", va="top", fontsize=10)
     fig.text(0.5, 1 - 0.82 / box.height, scope, ha="center", va="top", fontsize=8.5,
@@ -249,45 +249,53 @@ def _frame(fig, box, organ, rule, subtitle, scope, keys, save, figure_dir):
 def _state_figure(examples, state, view, stages, cells, metadata, organ, score,
                   save, figure_dir, eligible_n, subtitle, fields):
     """One rule: stages down the rows, the field, the rule, and what it counted."""
-    rows = examples.set_index("stage")
+    rows = [(stage, item) for stage in stages
+            for item in (examples[examples.stage.eq(stage)].to_dict("records") or [None])]
     cell_colors = resolve_cell_colors(list(view.cells))
 
-    captions = [view.captions.get(stage, "") for stage in stages]
+    captions = [view.captions.get(stage, "") for stage in stages] if state is not None else ["Present", "Absent"]
     row_lines = max((_lines(text) for text in captions if text), default=1)
     # The first row carries a column label as well, and a long rule name wraps.
     first = stages[0] if stages else None
-    head_lines = max(2, _lines(_wrapped(view.label))
-                     + _lines(view.captions.get(first, "")))
-    box = _layout(len(stages), 3, head_lines, row_lines)
-    fig, axes = plt.subplots(len(stages), 3, figsize=(TEXT_WIDTH, box.height),
+    head_lines = (max(2, _lines(_wrapped(view.label)) + _lines(view.captions.get(first, "")))
+                  if state is not None else 2)
+    box = _layout(len(rows), 3, head_lines, row_lines)
+    fig, axes = plt.subplots(len(rows), 3, figsize=(TEXT_WIDTH, box.height),
                              squeeze=False, facecolor="white",
                              gridspec_kw={"wspace": _WSPACE, "hspace": box.hspace})
 
-    for row, stage in enumerate(stages):
-        item = _row_of(rows, stage)
+    for row, (stage, item) in enumerate(rows):
         if item is None:
             for ax in axes[row]:
                 _blank(ax)
                 ax.set_visible(False)
             axes[row, 0].set_visible(True)
             message = ("0 eligible FOVs" if eligible_n.get(stage) == 0
-                       else f"No eligible {_STATE_NAMES[state].lower()} example")
+                       else f"No eligible {_STATE_NAMES.get(state, 'rule').lower()} example")
             axes[row, 0].text((3 + 2 * _WSPACE) / 2, 0.5, message, ha="center",
                               va="center", color="#898781", fontsize=8.2)
         else:
             fov, where = item["FOV"], _where(item)
+            row_view = (view if state is not None else view._replace(
+                captions={stage: "Present" if item["state"] else "Absent"},
+                passing={stage: bool(item["state"])}))
             _full_panel(axes[row, 0], fov, cells, metadata, cell_colors,
                         f"full FOV\n{where}" if row == 0 else where)
-            _rule_panel(axes[row, 1], fov, cells, metadata, cell_colors, view, stage,
+            _rule_panel(axes[row, 1], fov, cells, metadata, cell_colors, row_view, stage,
                         row == 0)
-            _check_panel(axes[row, 2], fov, cells, metadata, view, row == 0, fields)
+            _check_panel(axes[row, 2], fov, cells, metadata, row_view, row == 0, fields)
             for ax in axes[row]:
                 _bare(ax)
         axes[row, 0].set_ylabel(stage, fontsize=10, fontweight="bold", labelpad=8)
 
-    return _frame(fig, box, organ, examples["rule"].iat[0],
-                  subtitle or _SUBTITLES[state], _scope(score, stages),
-                  _key(view.cells, cell_colors, [view]), save, figure_dir)
+    rule = examples["rule"].iat[0]
+    label = (rule.replace(" -> ", " → " if examples["kind"].iat[0] == "attracts" else " ⊣ ")
+             if state is None else subtitle or _SUBTITLES[state])
+    return _frame(fig, box, organ, rule,
+                  label,
+                  (subtitle or "") if state is None else _scope(score, stages),
+                  _key(view.cells, cell_colors, [view]), save, figure_dir,
+                  title=f"{organ} | {score}" if state is None else None)
 
 
 def _stage_figure(examples, state, stage, views, stages, cells, metadata, organ,
@@ -323,7 +331,7 @@ def _stage_figure(examples, state, stage, views, stages, cells, metadata, organ,
 
 def plot_rule_fovs(examples, stages, cells, metadata, organ, score,
                    max_fdr=0.05, save=None, figure_dir=None, others=(),
-                   subtitle=None, stages_per_figure=None, fields=None):
+                   subtitle=None, stages_per_figure=None, fields=None, combine_states=False):
     """One figure per state, or per state and stage when there is a rule to compare.
 
     `others` : (label, frame) pairs covering the same fields — a shorter rule, say.
@@ -331,6 +339,7 @@ def plot_rule_fovs(examples, stages, cells, metadata, organ, score,
     field rather than across two figures.
     `stages_per_figure` : split each state's figure into parts of this many stages,
     saved as ..._part1, ..._part2.
+    `combine_states` : one figure with all examples, showing present/absent captions.
     """
     eligible_n = getattr(examples, "attrs", {}).get("eligible_n", {})
     examples = pd.DataFrame(examples)
@@ -339,7 +348,7 @@ def plot_rule_fovs(examples, stages, cells, metadata, organ, score,
         return []
 
     fields = rm.Fields(cells) if fields is None else fields
-    if "why" not in examples.columns:
+    if "why" not in examples.columns and not combine_states:
         examples = rm.explain_missing(examples, cells, fields=fields, max_fdr=max_fdr)
         others = [(label, rm.explain_missing(pd.DataFrame(frame), cells, fields=fields,
                                              max_fdr=max_fdr))
@@ -348,6 +357,10 @@ def plot_rule_fovs(examples, stages, cells, metadata, organ, score,
     if figure_dir is None:
         figure_dir = Path.cwd() / "summary_downloads"
     set_cell_colors(cells)
+    if combine_states:
+        view = view_of(examples, "Rule cell types", stages, max_fdr)
+        return [_state_figure(examples, None, view, stages, cells, metadata, organ,
+                              score, save, figure_dir, eligible_n, subtitle, fields)]
     present = set(pd.to_numeric(examples["state"], errors="coerce").dropna().astype(int))
 
     figures = []

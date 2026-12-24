@@ -1,4 +1,6 @@
 """Rules that change, or stay, across a score's groups, per organ and kind: the tests behind the rule trend figures."""
+from pathlib import Path
+
 import pandas as pd
 
 import data_helper as dh
@@ -29,15 +31,13 @@ SPLIT_TREND = "Days after Transplant grouped"
 SPLIT_LINES = {"Mild early → Severe late": ("Mild", "Severe"), "Severe early → Mild late": ("Severe", "Mild")}
 
 
-def load():
+def load(result_csv_dir=None, dataset="MIBIGutCsv"):
     """Cells, FOVs, the pairwise rules, and per kind a rule x FOV table: 1 has the rule,
     0 testable without it, NaN not testable."""
-    cells, fovs, _ = dh.load_spatial_data()
-    rules = dh.prepare_rules(dh.load_results(rule_max_items=dh.PAIRWISE_ITEMS, kind=None))
-    rules = rules[rules["FOV"].isin(fovs["FOV"])]
-    if not INCLUDE_MUSCLE:
-        rules = rules[~rules["Clean_Rule"].str.contains("Muscle")]
-    has_rule = {kind: ds.direction_matrix(ds.state_tables(rules, cells, fovs["FOV"], kinds=(kind,))[2],
+    cells, fovs, rules = ds.load_rules(INCLUDE_MUSCLE, result_csv_dir, dataset)
+    settings = rm.settings_of_run(Path(result_csv_dir).parent) if result_csv_dir else None
+    fields = rm.Fields(cells, settings=settings)
+    has_rule = {kind: ds.direction_matrix(ds.state_tables(rules, cells, fovs["FOV"], kinds=(kind,), fields=fields)[2],
                                           1 if kind == rm.ATTRACTS else -1)
                 for kind in KINDS}
     return cells, fovs, rules, has_rule
@@ -51,9 +51,7 @@ def trend_result(fovs, has_rule, organ, trend, level):
     fovs = fovs[fovs["Organ"].eq(organ)]
     values, groups = has_rule[fovs["FOV"]], fovs.set_index("FOV")[trend]
     if level == "patient":
-        fovs = fovs.assign(patient=fovs["PatientID"].astype(str) + " · " + fovs[trend].astype(str))
-        values = ds.aggregate_fovs(values, fovs, "patient", how="max")
-        groups = fovs.groupby("patient")[trend].first()
+        values, groups = ds.per_patient(values, fovs, trend, "max")
     result = ds.trend_test(values, groups, order, all_groups, MIN_TESTABLE[level], MIN_SHARE)
     if result and SPLIT_BY and trend == SPLIT_TREND and level == "FOV":
         result["lines"] = split_lines(fovs, values.loc[result["p"].index], trend, result["found"].columns)
@@ -130,5 +128,5 @@ def panels_for(results, level, pick, with_fdr, max_rules=None, cells=None):
         if "lines" in result:
             block["lines"] = result["lines"]
         panels.setdefault(f"{organ} | {TITLES.get(trend, trend)}", []).append(
-            block | ({"fdr": result["fdr"].loc[chosen]} if with_fdr else {}))
+            block | ({"fdr": result["fdr"].loc[chosen], "p_value": result["p"].loc[chosen]} if with_fdr else {}))
     return panels

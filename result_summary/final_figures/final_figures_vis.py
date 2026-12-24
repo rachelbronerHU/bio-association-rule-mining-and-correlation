@@ -14,7 +14,8 @@ from matplotlib.transforms import Bbox, blended_transform_factory, offset_copy
 
 from vis_helper import (_category_colors, _cell_handles, save_figure, cell_name, rule_name, draw_lift_ends,
                         draw_fired_share, INK, GRID, ZERO, UP_ARROW, DOWN_ARROW, WARM, COOL, CLASS_COLORS, FOV_TAGS,
-                        HAS_RULE, NO_RULE)
+                        HAS_RULE, NO_RULE, stars)
+from rule_trends_vis import draw_trend_block as _trend_block, trend_width as _trend_width
 
 _FIGURE_DIR = Path(__file__).resolve().parent / "summary_downloads"
 _KEY_DIR = _FIGURE_DIR / "keys"
@@ -169,9 +170,9 @@ def key_cells(cells, fovs, rules, n):
 
 
 def _fov_map(ax, cells, colors, dot, scale_um, scale_font, colored=None):
-    """Cells by type, with a `scale_um` bar when given; with `colored`, only those types in colour,
-    RULE_SIZE times the dot, the rest in BACKDROP underneath, BACKDROP_SIZE times the dot."""
-    size, height = cells["x_um"].max(), cells["y_um"].max()
+    """Cells by type, with a `scale_um` bar in the top right corner when given, named just above the map;
+    with `colored`, only those types in colour, RULE_SIZE times the dot, the rest in BACKDROP underneath, BACKDROP_SIZE times the dot."""
+    size = cells["x_um"].max()
     types = cells["cell type"].astype(str)
     color, scale = types.map(colors), 1
     if colored is not None:
@@ -181,10 +182,12 @@ def _fov_map(ax, cells, colors, dot, scale_um, scale_font, colored=None):
         scale = np.where(kept, RULE_SIZE, BACKDROP_SIZE)[order]
     ax.scatter(cells["x_um"], cells["y_um"], s=dot * (400 / size) ** 2 * scale, linewidths=0, c=color.tolist())
     if scale_um:
-        ax.plot([size - scale_um, size], [height, height], color=INK, lw=4, solid_capstyle="butt")
+        inset = 0.04 * size
+        ax.plot([size - inset - scale_um, size - inset], [inset, inset], color=INK, lw=4, solid_capstyle="butt")
     if scale_um and scale_font != 0:
-        ax.annotate(f"{scale_um} µm", (size, height), xytext=(0, 4), textcoords="offset points",
-                    ha="right", va="bottom", color=INK, fontsize=scale_font)
+        ax.annotate(f"{scale_um} µm", (size - inset, 1), xycoords=("data", "axes fraction"), xytext=(0, 3),
+                    textcoords="offset points", ha="right", va="bottom", color=INK, fontsize=scale_font,
+                    annotation_clip=False)
     ax.set(xticks=[], yticks=[], aspect="equal")
     ax.invert_yaxis()
     for spine in ax.spines.values():
@@ -224,7 +227,7 @@ def _row(n, width, gap_after=None):
                              figsize=(width, width / sum(ratios)), width_ratios=ratios)
     axes = list(axes.ravel())
     if gap_after is not None:
-        axes.pop(gap_after).axis("off")
+        axes.pop(gap_after).set_visible(False)
     return fig, axes, width / sum(ratios) / PANEL_INCHES
 
 
@@ -293,6 +296,8 @@ def plot_fov_maps(cells, fovs, cell_colors, key, width, font_size, dot=10, scale
     tags = fov_tags(len(fovs)) if tags is None else tags
     with plt.rc_context(_fonts(font_size)):
         fig, axes, scale = _row(len(fovs), width, gap_after)
+        if scale_bars and scale_font != 0:
+            fig.set_figheight(fig.get_figheight() + 2 * (scale_font or font_size) / 72)
         for n, (fov, ax) in enumerate(zip(fovs, axes)):
             _fov_map(ax, cells[cells["fov"].eq(fov)], cell_colors, dot * scale ** 2,
                      scale_um if n < scale_bars else None, scale_font)
@@ -549,109 +554,6 @@ def plot_rule_examples(cells, examples, rules, cell_colors, key, width, font_siz
         save_cell_key(key, cell_colors, font_size, save)
 
 
-def stars(fdr):
-    return "***" if fdr <= 0.001 else "**" if fdr <= 0.01 else "*" if fdr <= 0.05 else ""
-
-
-def _count_rows(ax, counts, color, heights=None, rising=None, unit="", ends=False, top=None, below=False,
-                point_colors=None):
-    """One line per row across its columns, at `heights` (default `counts`), each point
-    labelled with its count and `unit`, only the first and last with `ends`; with `rising` (one bool
-    per row), an up or down arrow at the end. A row's highest point is its `top` (one per row) when
-    given, else its own highest; labels go under the points with `below`; an empty row is skipped.
-    With `point_colors` (one per column), each point and its label take its column's colour."""
-    x = np.arange(counts.shape[1])
-    gap = 0.6 * plt.rcParams["font.size"]
-    heights = counts if heights is None else heights
-    for row, (line, height) in enumerate(zip(counts.to_numpy(float), heights.to_numpy(float))):
-        shown = ~np.isnan(height)
-        if not shown.any():
-            continue
-        y = row + 0.88 - 0.38 * height / max(np.nanmax(height) if top is None else top[row], 1e-9)
-        ax.plot(x[shown], y[shown], color=color, lw=3, marker="o" if point_colors is None else "", markersize=8)
-        if point_colors is not None:
-            ax.scatter(x[shown], y[shown], s=64, c=[point_colors[at] for at in x[shown]], zorder=3)
-        for at in x[shown][[0, -1]] if ends else x[shown]:
-            ax.annotate(f"{line[at]:.0f}{unit}", (at, y[at]), xytext=(0, -gap if below else gap),
-                        textcoords="offset points", ha="center", va="top" if below else "bottom",
-                        color=color if point_colors is None else point_colors[at])
-        if rising is not None:
-            up = rising.iloc[row]
-            ax.plot(x[-1] + 0.5, y[-1], "^" if up else "v", markersize=14,
-                    color=UP_ARROW if up else DOWN_ARROW)
-    ax.set(xlim=(-0.4, len(x) - 0.4 + 0.5 * (rising is not None)), ylim=(len(counts), 0),
-           xticks=[], yticks=[])
-    ax.spines[:].set_visible(False)
-
-
-def _trend_width(trend):
-    """Width of a trend block in inches: two line plots, TESTED_GAP apart."""
-    return 2 * trend + TESTED_GAP
-
-
-def _trend_block(sub, found, tested, fdr, kind, cell, trend, header, left, names=True, units=None, unit=None,
-                 lines=None):
-    """The share of testable units with each rule per group as a line, with its first and last values; with
-    `fdr`, an up or down arrow from the first group to the last and its stars; beside it, the share of all
-    units per group (`units`, the counts when None) that are testable, as a line; with `names`, the slanted
-    group names above the first line, and above the second each with its total from `units` when given;
-    with `unit` (the unit's name), a title over each line, both as high. `cell` is a row's height, `trend` a line plot's width, `header` the
-    space above the rules and `left` the space kept for the rule names, in inches. Returns the axes of the
-    rule names.
-
-    lines : {label: (first stage, last stage, rule x group shares)}; drawn in place of the one line and its
-            arrow, in the kind's colour on one scale per rule, the first and last point in their stage's
-            colour, the second line's labels under its points."""
-    rows, groups = found.shape
-    width = left + _trend_width(trend)
-    box = lambda x: sub.add_axes([(left + x) / width, 0, trend / width, rows * cell / (rows * cell + header)])
-    ax_found, ax_tested = box(0), box(trend + TESTED_GAP)
-    share = 100 * found / tested
-    if lines:
-        lines = [(first, last, line.reindex(found.index)) for first, last, line in lines.values()]
-        top = np.fmax.reduce([line.to_numpy(float) for *_, line in lines], axis=(0, 2))
-        for n, (first, last, line) in enumerate(lines):
-            colors, _ = _category_colors([first, last])
-            points = [colors[first]] + [KIND_COLORS[kind]] * (groups - 2) + [colors[last]]
-            _count_rows(ax_found, line, KIND_COLORS[kind], unit="%", ends=True, top=top, below=n == 1,
-                        point_colors=points)
-    else:
-        rising = None if fdr is None else share.iloc[:, -1] >= share.iloc[:, 0]
-        _count_rows(ax_found, share, KIND_COLORS[kind], rising=rising, unit="%", ends=True)
-    ax_found.set_yticks(np.arange(rows) + 0.5, [rule_name(rule, kind) for rule in found.index])
-    ax_found.tick_params(length=0)
-    across = blended_transform_factory(ax_found.transAxes, ax_found.transData)
-    for row, mark in enumerate([] if fdr is None else fdr.map(stars)):
-        ax_found.annotate(mark, (1, row + 0.5), xycoords=across, xytext=(6, 0), textcoords="offset points",
-                          va="center")
-    testable = tested if units is None else 100 * tested / [units[column] for column in tested.columns]
-    _count_rows(ax_tested, testable, ZERO, unit="" if units is None else "%", ends=units is not None)
-    if names:
-        labels = list(found.columns.astype(str))
-        horizontal = groups <= 3 and max(map(len, labels)) <= 7
-        separator = "\n" if horizontal else " "
-        totals = labels if units is None else [f"{group}{separator}n = {units[column]}"
-                                               for group, column in zip(labels, found.columns)]
-        for ax, ticks in ((ax_found, labels), (ax_tested, totals)):
-            ax.set_xticks(range(groups), ticks, rotation=0 if horizontal else 45,
-                          ha="center" if horizontal else "left", rotation_mode="anchor")
-            ax.tick_params(axis="x", length=0, top=True, labeltop=True, bottom=False, labelbottom=False,
-                           pad=0.6 * plt.rcParams["font.size"])
-    if unit and names:
-        _level_titles([ax.set_title(text, loc="left")
-                       for ax, text in ((ax_found, f"{unit}s with\nthe rule"), (ax_tested, f"Testable\n{unit}s"))])
-    return ax_found
-
-
-def _level_titles(titles):
-    """Each of `titles` (left axes titles) moved up to the height of the highest."""
-    titles[0].get_figure(root=True).draw_without_rendering()
-    top = max(title.get_window_extent().y0 for title in titles)
-    for title in titles:
-        rise = (top - title.get_window_extent().y0) / title.axes.bbox.height
-        title.axes.set_title(title.get_text(), loc="left", y=title.get_position()[1] + rise)
-
-
 def plot_rule_trend(title, blocks, font_size, cell=1.8, trend=3.5, names=4.5, column_titles=False, titled=True,
                     keyed=True, save=None):
     """One figure: blocks of rules across groups, one under the other, drawn by `_trend_block`, the group
@@ -675,11 +577,12 @@ def plot_rule_trend(title, blocks, font_size, cell=1.8, trend=3.5, names=4.5, co
     heights = [len(block["found"]) * cell + h for block, h in zip(blocks, headers)]
     edge = (EDGE - names) / trend
     with plt.rc_context(_fonts(font_size)):
-        fig = plt.figure(figsize=(names + _trend_width(trend), sum(heights)))
+        fig = plt.figure(figsize=(names + _trend_width(trend, TESTED_GAP), sum(heights)))
         subs = fig.subfigures(len(heights), 1, height_ratios=heights, squeeze=False)[:, 0]
         named = [_trend_block(sub, block["found"], block["tested"], block.get("fdr"), block["kind"], cell,
                               trend, h, names, names=n == 0, units=block.get("units"),
-                              unit=block.get("unit") if column_titles else None, lines=block.get("lines"))
+                              unit=block.get("unit") if column_titles else None, lines=block.get("lines"),
+                              gap=TESTED_GAP, colors=KIND_COLORS, line_width=3, marker_size=8, arrow_size=14)
                  for n, (sub, block, h) in enumerate(zip(subs, blocks, headers))]
         if _names_left(named[0], named) < edge:
             print(f"{title}: a rule name is wider than names={names}; use "
@@ -696,26 +599,28 @@ def plot_rule_trend(title, blocks, font_size, cell=1.8, trend=3.5, names=4.5, co
         keys = [_class_key(fig)] if keyed and any("classes" in block for block in blocks) else []
         fig.draw_without_rendering()
         top = heading.get_window_extent().y1 if titled else labels * fig.bbox.height + 0.3 * font_size * fig.dpi / 72
-        right = max(fig.bbox.x1, *[ax.get_tightbbox().x1 for sub in subs for ax in sub.axes])
-        whole = Bbox.union([Bbox([[0, 0], [right, top]]), *[key.get_window_extent() for key in keys]])
+        boxes = [Bbox.union([sub.bbox, *[ax.get_tightbbox() for ax in sub.axes]]) for sub in subs]
+        right = max(fig.bbox.x1, *[box.x1 for box in boxes])
+        bottom = min(0, *[box.y0 for box in boxes])
+        whole = Bbox.union([Bbox([[0, bottom], [right, top]]), *[key.get_window_extent() for key in keys]])
     if save:
         name = title.replace(" | ", "_").replace(" ", "_")
-        first = Bbox([[0, subs[0].bbox.y0], [right, top]])
+        first = Bbox([[0, boxes[0].y0], [right, top]])
         _save_boxes(fig, {name: whole, f"{name}_1": first}
-                    | {f"{name}_{n}": sub.bbox for n, sub in enumerate(subs[1:], 2)}, _FIGURE_DIR / save)
+                    | {f"{name}_{n}": box for n, box in enumerate(boxes[1:], 2)}, _FIGURE_DIR / save)
     plt.show()
 
 
-def plot_pca(coords, variance, stage, marked, pair, width, font_size, line=None, title=None, save=None):
+def plot_pca(coords, variance, stage, marked, pair, width, font_size, line=None, title=None, pair_color=INK, save=None):
     """FOVs on PC1 and PC2, coloured by their `stage`, a ring in its tag colour around each FOV
-    of `marked` ({FOV: colour}), a box around the two FOVs of `pair`; none when empty; a
+    of `marked` ({FOV: colour}), the two FOVs of `pair` outlined, in a box, in `pair_color`; none when empty; a
     dashed `line` between its two (PC1, PC2) ends; and `title` above.
 
     save : a folder in summary_downloads, emptied of its PDFs, then given the PCA.
     """
     with plt.rc_context(_fonts(font_size)):
         fig, ax = plt.subplots(layout="constrained", figsize=(width / 2, width / 2))
-        _pca(ax, coords, variance, stage, marked, pair, line)
+        _pca(ax, coords, variance, stage, marked, pair, line, pair_color)
         ax.set_title(title)
     if save:
         save_figure(fig, "pca", figure_dir=_fresh_folder(save))
@@ -767,7 +672,7 @@ def plot_explained(variances, width, font_size, save=None):
     plt.show()
 
 
-def _pca(ax, coords, variance, stage, marked={}, pair=(), line=None):
+def _pca(ax, coords, variance, stage, marked={}, pair=(), line=None, pair_color=INK):
     colors, _ = _category_colors(coords[stage])
     at = coords.set_index("FOV")[["PC1", "PC2"]]
     ax.axhline(0, color=GRID, lw=1, zorder=0)
@@ -776,9 +681,12 @@ def _pca(ax, coords, variance, stage, marked={}, pair=(), line=None):
     ax.scatter(at.loc[list(marked), "PC1"], at.loc[list(marked), "PC2"], s=320, facecolors="none",
                edgecolors=list(marked.values()), linewidths=2.5)
     if len(pair):
+        shown = coords.set_index("FOV").loc[pair]
+        ax.scatter(shown["PC1"], shown["PC2"], s=150, c=shown[stage].map(colors).tolist(), edgecolors=pair_color,
+                   linewidths=1.5, zorder=3)
         low, high = at.loc[pair].min().to_numpy(), at.loc[pair].max().to_numpy()
-        pad = 0.02 * np.ptp(at.to_numpy(), axis=0).max()
-        ax.add_patch(Rectangle(low - pad, *(high - low + 2 * pad), fill=False, edgecolor=INK, lw=1.5,
+        pad = 0.035 * np.ptp(at.to_numpy(), axis=0).max()
+        ax.add_patch(Rectangle(low - pad, *(high - low + 2 * pad), fill=False, edgecolor=pair_color, lw=1.5,
                                ls=(0, (4, 2))))
     if line is not None:
         ax.plot(*np.transpose(line), color=INK, lw=1.5, ls=(0, (4, 2)), zorder=0)

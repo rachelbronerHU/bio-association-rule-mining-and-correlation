@@ -16,6 +16,7 @@ from scipy.cluster.hierarchy import fcluster
 import compare_rules as cr
 import differential_stats as ds
 from vis_helper import (save_figure, _titled, _category_colors, tidy_axes, spread_labels,
+                        significance_marks, significance_legend, STAR_COLORS,
                         plot_fov, plot_fov_panel, set_cell_colors, TEXT_WIDTH, PANEL_FONTS,
                         _cell_share_table, _eligible_by_stage, _shares_panel,
                         NEUTRAL as _NEUTRAL, HAIRLINE as _HAIRLINE,
@@ -351,7 +352,7 @@ def _cell_types_in(rules):
     return seen
 
 
-def _trend_panel(ax, nets, names, slopes, steady, title, stages, unit="", colors=None):
+def _trend_panel(ax, nets, names, slopes, steady, title, stages, unit="", colors=None, marks=None):
     """One direction's rules: a line per rule, named outside on the left with an arrow in."""
     ax.set_title(title, fontsize=10.5, color=_INK, loc="left", pad=14)
     if not len(nets):
@@ -397,20 +398,33 @@ def _trend_panel(ax, nets, names, slopes, steady, title, stages, unit="", colors
                     arrowprops=dict(arrowstyle="->", color=color, alpha=0.5, lw=0.8,
                                     shrinkA=4, shrinkB=4))
 
+    if marks is not None:
+        marked = [(row[-1], marks.loc[name]) for row, name in zip(nets, names)
+                  if marks.loc[name, "label"]]
+        positions = spread_labels(np.array([value for value, _ in marked]),
+                                  (high - low + 2 * pad) * 0.075, low - pad * 0.6, high + pad * 0.6) if marked else []
+        for (value, mark), at in zip(marked, positions):
+            ax.annotate(mark["label"], xy=(x[-1], value), xytext=(x[-1] + 0.12, at),
+                        color=mark["color"], fontsize=10, fontweight="bold", va="center",
+                        annotation_clip=False,
+                        arrowprops=dict(arrowstyle="-", color=mark["color"], lw=0.6))
+
     ax.set_xticks(x, stages, fontsize=10)
 
 
-def _movers(trend, stages, fdr_threshold, top_n, rising=None):
+def _movers(trend, stages, fdr_threshold, top_n, rising=None, effect="slope"):
     """The rows a panel draws: the steepest few that passed, optionally one direction only."""
     nets = trend[[f"net_{stage}" for stage in stages]].to_numpy(dtype=float) * 100
-    slope = trend["slope"].to_numpy(dtype=float) * 100
+    slope = trend[effect].to_numpy(dtype=float) * 100
     wanted = (trend["fdr"] <= fdr_threshold).to_numpy(copy=True)
     if rising is not None:
         wanted &= slope > 0 if rising else slope < 0
 
     order = np.argsort(-np.abs(np.where(wanted, slope, 0)))[:int(wanted.sum())][:top_n]
-    return (nets[order], trend.index[order].astype(str), slope[order],
-            trend["steady"].to_numpy()[order], int(wanted.sum()))
+    steps = np.diff(nets, axis=1)
+    steady = (trend["steady"].to_numpy() if "steady" in trend
+              else (steps >= 0).all(axis=1) | (steps <= 0).all(axis=1))
+    return nets[order], trend.index[order].astype(str), slope[order], steady[order], int(wanted.sum())
 
 
 def _plain(ax):
@@ -424,10 +438,10 @@ _NET_LABEL = "net: attracts minus avoids (% of the stage's FOVs)"
 _SHARE_LABEL = "share of the cells (%)"
 
 
-def _room_for_names(fig, top=0.845):
+def _room_for_names(fig, top=0.845, bottom=0.09):
     """Margins the names can live in: they sit outside the panels, where tight_layout
     cannot see them, so the space is set by hand."""
-    fig.subplots_adjust(left=0.205, right=0.99, top=top, bottom=0.09, wspace=0.63)
+    fig.subplots_adjust(left=0.205, right=0.99, top=top, bottom=bottom, wspace=0.63)
 
 
 def plot_rules_with_cells(trend, cell_trend, stages, rising=True, scope=None,
@@ -473,42 +487,53 @@ def plot_rules_with_cells(trend, cell_trend, stages, rising=True, scope=None,
 
 
 def plot_trend(trend, stages, scope=None, fdr_threshold=0.05, top_n=8,
-               what="Rules", value_label=None, save=None):
+               what="Rules", value_label=None, save=None, title=None, effect="slope",
+               star_levels=None, star_colors=STAR_COLORS):
     """Rules whose net climbs or fades as the disease worsens, one line per rule.
 
     One point per stage, so the line itself is the trend the test measured, and the
     number beside each name is its slope. Climbing and fading are drawn apart,
     otherwise the lines cross and neither is readable. Any table `compare_stages`
     returns can be drawn - give `what` and `value_label` for cell types instead of rules.
+    A mapping of panel titles to tables draws those panels instead of rising/falling.
+    `effect` names the column used for ranking and the change beside each rule.
+    With `star_levels`, annotate FDR significance first, then raw-p-only significance.
     """
     thing = what.rstrip("s").lower()             # 'Cell types' -> 'cell type'
 
-    movers = {
-        rising: _movers(trend, stages, fdr_threshold, top_n, rising)
+    movers = ({label: _movers(table, stages, fdr_threshold, top_n, effect=effect)
+               for label, table in trend.items()} if isinstance(trend, dict) else {
+        rising: _movers(trend, stages, fdr_threshold, top_n, rising, effect)
         for rising in (True, False)
-    }
+    })
     # Nothing passing is a result worth stating, but it does not need a full-height
     # panel of empty axes to state it.
     height = 5.4 if any(len(m[0]) for m in movers.values()) else 1.7
 
     # Each panel keeps its own scale: the two directions rarely cover the same range, and
     # a shared one leaves whichever panel is smaller as mostly empty space.
-    fig, axes = plt.subplots(1, 2, figsize=(14.5, height))
-    for ax, rising, title in ((axes[0], True, "climbing with severity"),
-                              (axes[1], False, "fading with severity")):
-        nets, names, slopes, steady, found = movers[rising]
+    fig, axes = plt.subplots(1, len(movers), figsize=(14.5, height), squeeze=False)
+    for ax, (label, (nets, names, slopes, steady, found)) in zip(axes[0], movers.items()):
+        table = trend[label] if isinstance(trend, dict) else trend
+        marks = significance_marks(table, star_levels, star_colors) if star_levels is not None else None
+        panel_title = label if isinstance(label, str) else (
+            "climbing with severity" if label else "fading with severity")
         _trend_panel(ax, nets, names, slopes, steady,
-                     f"{title}   ({found} {thing}{'s' if found != 1 else ''})", stages,
-                     unit=value_label or _NET_LABEL)
+                      f"{panel_title}   ({found} {thing}{'s' if found != 1 else ''})", stages,
+                      unit=value_label or _NET_LABEL, marks=marks)
         _plain(ax)
 
     title_y = 0.985 if height > 3 else 0.93
-    fig.suptitle(f"{what} that move with severity (top {top_n} each way)",
+    fig.suptitle(title or f"{what} that move with severity (top {top_n} each way)",
                  fontsize=13, y=title_y)
     if scope:
         fig.text(0.5, title_y - 0.042 * (5.4 / height), str(scope), ha="center",
                  va="top", fontsize=8.5, color="#706E68")
-    _room_for_names(fig, top=0.845 if height > 3 else 0.52)
+    extra_lines = max(0, len(str(scope or "").splitlines()) - 1)
+    if star_levels is not None:
+        significance_legend(fig, star_levels, star_colors)
+    _room_for_names(fig, top=(0.845 if height > 3 else 0.52) - 0.035 * extra_lines,
+                    bottom=0.16 if star_levels is not None else 0.09)
     _finish(fig, save)
 
 

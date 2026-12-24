@@ -484,7 +484,7 @@ def composition_ends(scope, component):
                          'share': fractions.gt(0).mean()})
 
 
-def spread_along(scope, component='PC1', num=5, weight=2):
+def spread_along(scope, component='PC1', num=5, weight=2, skip=()):
     """`num` FOVs spread along one component, lowest to highest, on one line.
 
     Spread over the component's range, not its quantiles: the scores are skewed, so
@@ -492,7 +492,7 @@ def spread_along(scope, component='PC1', num=5, weight=2):
     the median of the other component; `weight` is how hard the picks are held to it
     (higher means a straighter line but bigger gaps along the component). Where a
     position has no FOV near it the nearest unused one is taken, and each title prints
-    that FOV's real scores, so a gap shows rather than hides.
+    that FOV's real scores, so a gap shows rather than hides. FOVs in `skip` are never picked.
     """
     coords = scope.coords
     if coords.empty:
@@ -508,7 +508,7 @@ def spread_along(scope, component='PC1', num=5, weight=2):
         target = lo + frac * (hi - lo)
         dist = ((coords[component] - target) / coords[component].std()) ** 2 + off_line ** 2
         order = dist.sort_values().index
-        i = next((i for i in order if coords.at[i, 'FOV'] not in picked), None)
+        i = next((i for i in order if coords.at[i, 'FOV'] not in picked and coords.at[i, 'FOV'] not in skip), None)
         if i is None:
             break
         row = coords.loc[i]
@@ -517,38 +517,6 @@ def spread_along(scope, component='PC1', num=5, weight=2):
                               f"({other} {row[other]:.2f}) | "
                               f"{row.get('Organ', '?')} ({row.get(SCORE_COL, '?')})")
     return picked
-
-
-def trajectory(scope, start='Control', end='Severe', num=5, width=0.1):
-    """`num` FOVs along the line from the middle of the `start` FOVs to the middle of the `end` ones.
-
-    The line runs between the two farthest FOVs, along it, of those within `width` of it; the picks
-    are the FOVs nearest `num` evenly spaced points on it, each at least half a step from the earlier
-    picks, ordered along the line from the `start` side to the `end` side. Distances are taken with each
-    component scaled to its range, as the square PCA plot shows them.
-    Returns (the FOVs, the line's two ends in PC1, PC2).
-    """
-    coords = scope.coords
-    scale = np.ptp(coords[['PC1', 'PC2']].to_numpy(dtype=float), axis=0)
-    pts = coords[['PC1', 'PC2']].to_numpy(dtype=float) / scale
-    middle = lambda stage: pts[(coords[SCORE_COL] == stage).to_numpy()].mean(axis=0)
-    origin = middle(start)
-    way = middle(end) - origin
-    way /= np.linalg.norm(way)
-    along = (pts - origin) @ way
-    off = np.abs((pts - origin) @ [-way[1], way[0]])
-    near = along[off <= max(width, off.min())]
-    low, high = near.min(), near.max()
-    gap = (high - low) / max(num - 1, 1) / 2
-    picked = []
-    for at in np.linspace(low, high, num):
-        far = np.linalg.norm(pts - (origin + at * way), axis=1)
-        for i in picked:
-            far[np.linalg.norm(pts - pts[i], axis=1) < gap] = np.inf
-        if np.isfinite(far.min()):
-            picked.append(far.argmin())
-    picked = coords['FOV'].iloc[sorted(picked, key=lambda i: along[i])].tolist()
-    return picked, np.array([origin + low * way, origin + high * way]) * scale
 
 
 def stage_auc(scope, component, start='Control', end='Severe'):
@@ -571,11 +539,11 @@ def agreement(scope, other, components=('PC1', 'PC2')):
     return table.set_axis(list(components), axis=1)
 
 
-def spread_from(scope, component, num, start='Control', end='Severe', weight=2):
+def spread_from(scope, component, num, start='Control', end='Severe', weight=2, skip=()):
     """`spread_along` FOVs on `component`, ordered from the side of the `start` FOVs to the side of the
-    `end` ones, and the line they were picked along, as its two (PC1, PC2) ends."""
+    `end` ones, none of `skip`, and the line they were picked along, as its two (PC1, PC2) ends."""
     coords = scope.coords.set_index('FOV')
-    picked = coords.loc[list(spread_along(scope, component, num, weight)), component]
+    picked = coords.loc[list(spread_along(scope, component, num, weight, skip)), component]
     rising = coords.loc[coords[SCORE_COL].eq(end), component].mean() > \
         coords.loc[coords[SCORE_COL].eq(start), component].mean()
     ends = [coords[component].min(), coords[component].max()]

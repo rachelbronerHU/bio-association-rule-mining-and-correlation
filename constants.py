@@ -53,21 +53,15 @@ COSMX_TO_MIBI = {
     "Inflammatory monocytes": "Monocyte", "DCs": "DC", "Mast": "Mast",
     "N1": "Neutrophil", "N2": "Neutrophil", "N3": "Neutrophil",
     "Endothelium": "Endothelial",
-    "Fibroblasts": "Fibroblast",
+    "Fibroblasts": "Fibroblast", "Inflammatory fibroblasts": "Fibroblast",
+    # S1 (lamina propria), S2a/S2b (pericryptal) and S3 (submucosal), Supplementary Table 5 and Fig. 6c.
+    "S1": "Fibroblast", "S2a": "Fibroblast", "S2b": "Fibroblast", "S3": "Fibroblast",
 }
 
-# Readable one-to-one names, applied after COSMX_TO_MIBI; every subtype stays distinct.
+# Readable one-to-one names for the remaining CosMx subtypes.
 # Garrido-Trigo et al., Nat Commun 14, 4506 (2023), doi:10.1038/s41467-023-40156-6.
 # Supplement: 41467_2023_40156_MOESM1_ESM.pdf; page numbers below are PDF pages.
 COSMX_DISPLAY_NAMES = {
-    # Main paper p. 2, Results: S1 (lamina propria); Supplementary Table 5, p. 107: S1 fibroblasts.
-    "S1": "Lamina propria fibroblasts (S1)",
-    # Supplementary Figure 6c, p. 10, caption: S2a and S2b pericryptal fibroblasts.
-    "S2a": "Pericryptal fibroblasts (S2a)",
-    # Supplementary Figure 6c, p. 10, caption: S2a and S2b pericryptal fibroblasts.
-    "S2b": "Pericryptal fibroblasts (S2b)",
-    # Main paper p. 2, Results: S3 (submucosal); Supplementary Table 5, p. 107: S3 fibroblasts.
-    "S3": "Submucosal fibroblasts (S3)",
     # Supplementary Table 5, p. 108, stromal subset: Fibroblastic reticular cells (FRCs).
     "FRCs": "Fibroblastic reticular cells",
     # Supplementary Table 5, p. 108, stromal subset: Glial cells.

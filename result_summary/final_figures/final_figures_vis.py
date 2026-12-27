@@ -561,7 +561,8 @@ def plot_rule_trend(title, blocks, font_size, cell=1.8, trend=3.5, names=4.5, co
 
     blocks : dicts with 'found' and 'tested' (rule x group counts), 'kind', 'unit', 'units' (total per
              group), and optionally 'fdr' (per rule) for stars and arrows, 'classes' (per rule) for squares
-             and 'lines' for two lines in place of one, as `_trend_block` takes them.
+              and 'lines' for two lines in place of one, as `_trend_block` takes them.
+              'coverage_found', 'coverage_units' and 'coverage_label' add biopsy or patient counts.
     cell, trend : a row's height and a line plot's width, in inches.
     names  : the width kept for the rule names, in inches; with the same sizes, every figure has the same
              width and its columns in the same place. Prints the width needed when a name does not fit.
@@ -576,13 +577,16 @@ def plot_rule_trend(title, blocks, font_size, cell=1.8, trend=3.5, names=4.5, co
     headers = [header] + [font_size / 72] * (len(blocks) - 1)
     heights = [len(block["found"]) * cell + h for block, h in zip(blocks, headers)]
     edge = (EDGE - names) / trend
+    columns = 3 if "coverage_found" in blocks[0] else 2
     with plt.rc_context(_fonts(font_size)):
-        fig = plt.figure(figsize=(names + _trend_width(trend, TESTED_GAP), sum(heights)))
+        fig = plt.figure(figsize=(names + _trend_width(trend, TESTED_GAP, columns), sum(heights)))
         subs = fig.subfigures(len(heights), 1, height_ratios=heights, squeeze=False)[:, 0]
         named = [_trend_block(sub, block["found"], block["tested"], block.get("fdr"), block["kind"], cell,
                               trend, h, names, names=n == 0, units=block.get("units"),
                               unit=block.get("unit") if column_titles else None, lines=block.get("lines"),
-                              gap=TESTED_GAP, colors=KIND_COLORS, line_width=3, marker_size=8, arrow_size=14)
+                              gap=TESTED_GAP, colors=KIND_COLORS, line_width=3, marker_size=8, arrow_size=14,
+                              coverage=block.get("coverage_found"), coverage_units=block.get("coverage_units"),
+                              coverage_label=block.get("coverage_label"), coverage_label_size=0.7 * font_size)
                  for n, (sub, block, h) in enumerate(zip(subs, blocks, headers))]
         if _names_left(named[0], named) < edge:
             print(f"{title}: a rule name is wider than names={names}; use "

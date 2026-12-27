@@ -57,11 +57,16 @@ def rule_kinds(rules, kind=None):
     return rules.groupby("Clean_Rule")["state"].mean().ge(0).map({True: rm.ATTRACTS, False: rm.AVOIDS})
 
 
+def per_unit(values, fovs, score, unit_col, how):
+    """Pool FOVs by `how` within each unit and score group; return values and group labels."""
+    fovs = fovs.assign(unit=fovs[unit_col].astype(str) + " · " + fovs[score].astype(str))
+    return aggregate_fovs(values, fovs, "unit", how), fovs.groupby("unit")[score].first()
+
+
 def per_patient(values, fovs, score, how):
-    """`values` pooled by `how` over each patient's FOVs in each `score` group, one unit per patient
-    and group, and the group of each unit."""
-    fovs = fovs.assign(patient=fovs["PatientID"].astype(str) + " · " + fovs[score].astype(str))
-    return aggregate_fovs(values, fovs, "patient", how), fovs.groupby("patient")[score].first()
+    """Pool each patient's FOVs within each score group; return values and group labels."""
+    values, groups = per_unit(values, fovs, score, "PatientID", how)
+    return values.rename_axis(columns="patient"), groups.rename_axis("patient")
 
 
 _METRIC_COLUMNS = {"lift": "Lift", "conf": "Confidence", "conv": "Conviction",

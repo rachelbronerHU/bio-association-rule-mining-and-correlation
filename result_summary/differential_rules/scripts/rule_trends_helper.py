@@ -8,6 +8,7 @@ import differential_stats as ds
 import rule_metrics as rm
 
 LEVEL = "FOV" # FOV / patient
+COVERAGE_UNIT = "Biopsy"  # Biopsy / PatientID; descriptive third column only
 MAX_RULES = 4
 MIN_SHARE = 0.1
 MIN_TESTABLE = {"FOV": 10, "patient": 3}
@@ -46,16 +47,26 @@ def load(result_csv_dir=None, dataset="MIBIGutCsv"):
 def trend_result(fovs, has_rule, organ, trend, level):
     """`ds.trend_test` on the organ's FOVs, or on its patients: one per patient and group,
     with the rule when any of their FOVs has it; with the units per group as 'units', and for SPLIT_TREND
-    at FOV level its `split_lines` as 'lines' when SPLIT_BY is set."""
+    at FOV level its `split_lines` as 'lines' when SPLIT_BY is set.
+    `coverage_found` counts distinct COVERAGE_UNITs with a positive FOV; `coverage_units` counts all in the group."""
     order, all_groups = TRENDS[trend]
     fovs = fovs[fovs["Organ"].eq(organ)]
     values, groups = has_rule[fovs["FOV"]], fovs.set_index("FOV")[trend]
+    patients, patient_groups = ds.per_patient(values, fovs, trend, "max")
     if level == "patient":
-        values, groups = ds.per_patient(values, fovs, trend, "max")
+        values, groups = patients, patient_groups
     result = ds.trend_test(values, groups, order, all_groups, MIN_TESTABLE[level], MIN_SHARE)
+    if result is None:
+        return None
     if result and SPLIT_BY and trend == SPLIT_TREND and level == "FOV":
         result["lines"] = split_lines(fovs, values.loc[result["p"].index], trend, result["found"].columns)
-    return result and result | {"units": groups.value_counts()}
+    coverage, coverage_groups = (patients, patient_groups) if COVERAGE_UNIT == "PatientID" else ds.per_unit(
+        has_rule[fovs["FOV"]], fovs, trend, COVERAGE_UNIT, "max")
+    coverage_found, _ = ds.counts_by(coverage.loc[result["p"].index], coverage_groups)
+    return result | {"units": groups.value_counts(),
+                     "coverage_found": coverage_found.reindex(columns=result["found"].columns),
+                     "coverage_units": coverage_groups.value_counts(),
+                     "coverage_label": {"Biopsy": "Biopsies", "PatientID": "Patients"}[COVERAGE_UNIT]}
 
 
 def shares(values, groups):
@@ -117,12 +128,15 @@ def picked(results, level, pick):
 
 def panels_for(results, level, pick, with_fdr, max_rules=None, cells=None):
     """Per organ and trend, titled 'organ | trend' (its TITLES name when it has one), a block per kind with
-    the first `max_rules` (all when None) rules `pick` chooses; with `cells`, each rule's class."""
+    the first `max_rules` (all when None) rules `pick` chooses, plus coverage counts and totals;
+    with `cells`, each rule's class."""
     panels = {}
     for organ, trend, kind, result, chosen in picked(results, level, pick):
         chosen = chosen[:max_rules]
         block = {"found": result["found"].loc[chosen], "tested": result["tested"].loc[chosen], "kind": kind,
-                 "unit": level, "units": result["units"]}
+                 "unit": level, "units": result["units"],
+                 "coverage_found": result["coverage_found"].loc[chosen],
+                 "coverage_units": result["coverage_units"], "coverage_label": result["coverage_label"]}
         if cells is not None:
             block["classes"] = dh.rule_class(chosen, cells)
         if "lines" in result:

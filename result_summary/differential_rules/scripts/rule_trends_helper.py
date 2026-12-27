@@ -48,7 +48,8 @@ def trend_result(fovs, has_rule, organ, trend, level):
     """`ds.trend_test` on the organ's FOVs, or on its patients: one per patient and group,
     with the rule when any of their FOVs has it; with the units per group as 'units', and for SPLIT_TREND
     at FOV level its `split_lines` as 'lines' when SPLIT_BY is set.
-    `coverage_found` counts distinct COVERAGE_UNITs with a positive FOV; `coverage_units` counts all in the group."""
+    `coverage_found` counts distinct COVERAGE_UNITs with a positive FOV, `coverage_tested` those with a testable one;
+    `coverage_units` counts all in the group."""
     order, all_groups = TRENDS[trend]
     fovs = fovs[fovs["Organ"].eq(organ)]
     values, groups = has_rule[fovs["FOV"]], fovs.set_index("FOV")[trend]
@@ -62,9 +63,10 @@ def trend_result(fovs, has_rule, organ, trend, level):
         result["lines"] = split_lines(fovs, values.loc[result["p"].index], trend, result["found"].columns)
     coverage, coverage_groups = (patients, patient_groups) if COVERAGE_UNIT == "PatientID" else ds.per_unit(
         has_rule[fovs["FOV"]], fovs, trend, COVERAGE_UNIT, "max")
-    coverage_found, _ = ds.counts_by(coverage.loc[result["p"].index], coverage_groups)
+    coverage_found, coverage_tested = ds.counts_by(coverage.loc[result["p"].index], coverage_groups)
     return result | {"units": groups.value_counts(),
                      "coverage_found": coverage_found.reindex(columns=result["found"].columns),
+                     "coverage_tested": coverage_tested.reindex(columns=result["found"].columns),
                      "coverage_units": coverage_groups.value_counts(),
                      "coverage_label": {"Biopsy": "Biopsies", "PatientID": "Patients"}[COVERAGE_UNIT]}
 
@@ -126,6 +128,28 @@ def picked(results, level, pick):
             yield organ, trend, kind, result, chosen
 
 
+def end_networks(fovs, has_rule, organ, trend, unit="FOV", min_share=0.2):
+    """{group: one row per rule, with 'center', 'neighbor', 'Kind' and 'Share'} for the first and the last group of
+    `trend` in `organ`: the share of the group's testable `unit`s ("FOV", or "Biopsy", with the rule when any of
+    its FOVs has it) with the rule. Rules under `min_share` in both groups are left out, and in each group those
+    not found there or testable in fewer than MIN_TESTABLE units."""
+    fovs = fovs[fovs["Organ"].eq(organ)]
+    ends = [TRENDS[trend][0][0], TRENDS[trend][0][-1]]
+    fewest = MIN_TESTABLE["FOV" if unit == "FOV" else "patient"]
+    rows = []
+    for kind, table in has_rule.items():
+        values, groups = table[fovs["FOV"]], fovs.set_index("FOV")[trend]
+        if unit != "FOV":
+            values, groups = ds.per_unit(values, fovs, trend, unit, "max")
+        found, tested = ds.counts_by(values, groups[groups.isin(ends)])
+        share = (found / tested).where(tested.ge(fewest))
+        rows.append(share[share.ge(min_share).any(axis=1)].assign(Kind=kind))
+    share = pd.concat(rows)
+    share[["center", "neighbor"]] = [rule.split(" -> ") for rule in share.index]
+    return {group: share.assign(Share=share[group].astype(float))[["center", "neighbor", "Kind", "Share"]].query("Share > 0")
+            for group in ends}
+
+
 def panels_for(results, level, pick, with_fdr, max_rules=None, cells=None):
     """Per organ and trend, titled 'organ | trend' (its TITLES name when it has one), a block per kind with
     the first `max_rules` (all when None) rules `pick` chooses, plus coverage counts and totals;
@@ -136,6 +160,7 @@ def panels_for(results, level, pick, with_fdr, max_rules=None, cells=None):
         block = {"found": result["found"].loc[chosen], "tested": result["tested"].loc[chosen], "kind": kind,
                  "unit": level, "units": result["units"],
                  "coverage_found": result["coverage_found"].loc[chosen],
+                 "coverage_tested": result["coverage_tested"].loc[chosen],
                  "coverage_units": result["coverage_units"], "coverage_label": result["coverage_label"]}
         if cells is not None:
             block["classes"] = dh.rule_class(chosen, cells)

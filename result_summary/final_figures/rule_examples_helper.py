@@ -79,10 +79,9 @@ def picked_row(data, kind, name, rule, group, found, fov):
             "rarer cell type's cells": data.counts.loc[fov, list(rule)].min() if fov else None}
 
 
-def example(data, fov, rule, color, found):
-    """(FOV, its cells' `rule_scores`, its tag colour, whether it has the rule), as `fv.plot_rule_examples`
-    takes it."""
-    return fov, rule_scores(data.cells[data.cells["fov"].eq(fov)], rule), color, bool(found)
+def example(data, fov, rule, label, found):
+    """(FOV, its cells' `rule_scores`, its label, whether it has the rule), as `fv.plot_rule_examples` takes it."""
+    return fov, rule_scores(data.cells[data.cells["fov"].eq(fov)], rule), label, bool(found)
 
 
 def mined(data, rule, fov=None):
@@ -105,37 +104,37 @@ def metrics(data, fov, rule, columns):
                                    else "not mined in this FOV")
 
 
-def pick_examples(data, organ, trend, stable, only_400, colors):
+def pick_examples(data, organ, trend, stable, only_400):
     """For each changing rule of the organ by `trend` (each stable one with `stable`), as in the rule
     trends at `rt.LEVEL`, the first `rt.MAX_RULES` per kind, two FOVs from the trend's first and last groups, first group first as in the heatmap, each
     picked by `pick_fov`: for a changing rule, the FOV with it from the end where it is more common and
     the FOV without it from the other, among the `unmined` when any is; for a stable rule, a FOV with it
     from each end; only 400 um FOVs with `only_400`. Each scored by `rule_scores`.
 
-    Returns a table of the picks, {name: (rule, kind, [(FOV, score, its group's colour of `colors`
-    (first, last), whether it has the rule), ...])} per rule, and {group: colour} of the two ends.
+    Returns a table of the picks, {name: (rule, kind, [(FOV, score, its organ and group), ...])}
+    per rule.
     """
     fovs = data.fovs[data.fovs["Organ"].eq(organ)]
     if only_400:
         fovs = fovs[fovs["Size [um]"].eq(400)]
     groups = fovs.set_index("FOV")[trend]
-    picks, examples, end_colors = [], {}, {}
+    picks, examples = [], {}
     for at, by, kind, result, chosen in rt.picked(data.results, rt.LEVEL, rt.stable if stable else rt.changed):
         if (at, by) != (organ, trend):
             continue
-        end_colors = dict(zip(result["found"].columns[[0, -1]], colors))
-        share = (result["found"] / result["tested"])[list(end_colors)]
+        ends = result["found"].columns[[0, -1]]
+        share = (result["found"] / result["tested"])[ends]
         for name in chosen[:rt.MAX_RULES]:
             rule, has = tuple(name.split(" -> ")), data.has_rule[kind].loc[name]
             more, sides = share.loc[name].idxmax(), []
-            for group in end_colors:
+            for group in ends:
                 found = int(stable or group == more)
                 fov = pick_side(data, has, rule, kind, groups.index[groups.eq(group)], found)
                 picks.append(picked_row(data, kind, name, rule, group, found, fov))
                 if fov:
-                    sides.append(example(data, fov, rule, end_colors[group], found))
+                    sides.append(example(data, fov, rule, f"{organ}, {group}".lower(), found))
             examples[f"{kind}_{'_to_'.join(rule)}"] = (rule, kind, sides)
-    return pd.DataFrame(picks), examples, end_colors
+    return pd.DataFrame(picks), examples
 
 
 def pull(kind, feature="mean lift"):
@@ -198,24 +197,24 @@ def pick_by_weight(data, weights, ends, n, place=None):
     it pulls toward (the sign of weight × pull), one without it from the other end.
 
     weights : rows of 'rule' ('centre -> neighbour'), 'kind', 'weight' and 'pull' (as `pull` gives it).
-    ends    : {+1: (name, FOVs, colour), -1: (name, FOVs, colour)}, in the order they are shown.
+    ends    : {+1: (name, FOVs), -1: (name, FOVs)}, in the order they are shown.
     place   : each FOV's position, the + end high.
 
-    Returns a table of the picks, the examples as `pick_examples` gives them, and {end name: colour}.
+    Returns a table of the picks and the examples as `pick_examples` gives them, each FOV labelled by its end.
     """
     ranked = weights.sort_values("weight", ascending=False)
     rows = first_known(data, ranked[ranked["weight"] > 0], n) + first_known(data, ranked[ranked["weight"] < 0][::-1], n)[::-1]
-    shared = {sign: pick_shared(data, rows, sign, fovs, place) for sign, (_, fovs, _) in ends.items()}
+    shared = {sign: pick_shared(data, rows, sign, fovs, place) for sign, (_, fovs) in ends.items()}
     picks, examples = [], {}
     for row in rows:
         rule, sides = tuple(row.rule.split(" -> ")), []
-        for sign, (end, _, color) in ends.items():
+        for sign, (end, _) in ends.items():
             fov = shared[sign].get(row.rule)
             picks.append(picked_row(data, row.kind, row.rule, rule, end, wanted(row, sign), fov) | {"weight": row.weight})
             if fov:
-                sides.append(example(data, fov, rule, color, wanted(row, sign)))
+                sides.append(example(data, fov, rule, end, wanted(row, sign)))
         examples[f"{row.kind}_{'_to_'.join(rule)}"] = (rule, row.kind, sides)
-    return pd.DataFrame(picks), examples, {end: color for end, _, color in ends.values()}
+    return pd.DataFrame(picks), examples
 
 
 def median_kinds(results, fovs):

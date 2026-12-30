@@ -3,18 +3,17 @@ import textwrap
 from itertools import combinations
 from pathlib import Path
 
-import matplotlib.path as mpath
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from matplotlib.colors import LinearSegmentedColormap, to_hex, to_rgb
+from matplotlib.colors import LinearSegmentedColormap, hsv_to_rgb, to_hex, to_rgb
 from matplotlib.legend_handler import HandlerTuple
 from matplotlib.lines import Line2D
 from matplotlib.patches import Circle, FancyArrowPatch, Patch, Polygon, Rectangle
 from matplotlib.ticker import MaxNLocator
 from matplotlib.transforms import Bbox, blended_transform_factory, offset_copy
 
-from vis_helper import (HAS_RULE, NO_RULE, _category_colors, _cell_handles, save_figure, cell_name, rule_name, draw_lift_ends,
+from vis_helper import (ARROWS, HAS_RULE, NO_RULE, _category_colors, _cell_handles, save_figure, cell_name, rule_name, draw_lift_ends,
                         draw_fired_share, INK, GRID, ZERO, UP_ARROW, DOWN_ARROW, WARM, COOL, CLASS_COLORS, FOV_TAGS,
                         stars)
 from rule_trends_vis import draw_trend_block as _trend_block, trend_width as _trend_width
@@ -36,22 +35,23 @@ plt.rcParams["pdf.fonttype"] = 42   # saving happens outside the rc_context
 
 EDGE_LAYER = {"avoids": 1, "attracts": 2}
 EDGE_HEADS = {"attracts": "-|>,head_length=0.6,head_width=0.4", "avoids": "-[,widthB=0.6,lengthB=0"}
-FADED = 0.2
 WEAKEST = 0.5      # the |log2 lift| a network line is never drawn thinner than
 SHARE_LINE = 5     # pt, the line of a rule found in every unit of its group
 LONE = 0.3         # the dot area of a cell type with no rule, as a share of the others'
 BAR_COLORS = ["#5c7286", "#e1e4e7"]   # the rules of a FOV: significant, not significant
 COUNT_COLORS = ("#dbe4f0", "#1F4E8C")   # few cells to many
+PATIENT_COLORS = {"Healthy control": ["#7A4FB5", "#7A4A21", "#E6C229"], "Ulcerative colitis": ["#35B6CC", "#3D3D3D", "#A98B66"],
+                  "Crohn's disease": ["#8A8F2A", "#F4B9A7", "#23306B"]}   # apart from the stages and the counts
 BACKDROP, BACKDROP_SIZE = "#d3d7db", 0.5
 PALE_GREY = "#c9c8c2"
 NO_RULE_FILL, NOT_TESTABLE_EDGE = "#cfd4d9", "#9aa0a6"   # testable without the rule; not testable, left white
 PAIR_COLORS = {"center": ("#d9660a", "#f4cba3"), "neighbor": ("#1f9482", "#a9dad2")}   # paired, unpaired
+PAIR_PAD = 9       # pt, from the middle of a dot of the pair to its box
 MAP_FRAME = "#a3a29c"
 TESTED_GAP = 0.8
 EDGE = 0.35
 RULE_SIZE = 2.5
 STRIPE = 0.25
-CHECK = mpath.Path([(-0.45, 0.02), (-0.12, -0.36), (0.5, 0.45)], [mpath.Path.MOVETO, mpath.Path.LINETO, mpath.Path.LINETO])
 CLASS_MARK, CLASS_GAP = 0.6, 0.3   # the class square beside a rule name and its gap to the name, in font sizes
 
 
@@ -137,7 +137,7 @@ def _save_parts(fig, parts, folder, name, piece):
     as <piece>_1, <piece>_2 …; the layout then frozen."""
     save_figure(fig, name, figure_dir=folder)
     fig.set_layout_engine("none")
-    _save_boxes(fig, {f"{piece}_{n}": part.get_tightbbox() for n, part in enumerate(parts, 1)}, folder)
+    _save_boxes(fig, {f"{piece}_{n}": part.get_tightbbox().padded(2) for n, part in enumerate(parts, 1)}, folder)
 
 
 def _save_row(fig, parts, save, piece):
@@ -244,7 +244,8 @@ def _row(n, width, gap_after=None):
     return fig, axes, width / sum(ratios) / PANEL_INCHES
 
 
-def plot_rules_per_fov(counts, marked, width, height, font_size, spans=(), stripes=None, stripe_stages=None, save=None):
+def plot_rules_per_fov(counts, marked, width, height, font_size, spans=(), stripes=None, stripe_stages=None,
+                       stripe_colors=None, save=None):
     """Stacked bar of rules per FOV, the columns of `counts` in BAR_COLORS, and under each marked FOV
     a dot in its tag colour; no dots when `marked` is empty.
 
@@ -252,6 +253,7 @@ def plot_rules_per_fov(counts, marked, width, height, font_size, spans=(), strip
     stripes : {name: group per FOV}; under the bars, a named stripe per entry, each FOV in its group's
               PCA colour, grey when it has none.
     stripe_stages : the groups the stripes colour, the others grey; all of them when None.
+    stripe_colors : {name: {group: colour}} for the stripes with colours of their own, all of their groups coloured.
     save  : the figure's name; the bars and the y axis are also cut out on their own beside it,
             as <save>_bars and <save>_y_axis, at the same height.
     """
@@ -263,8 +265,9 @@ def plot_rules_per_fov(counts, marked, width, height, font_size, spans=(), strip
         ax, *strips = axes[:, 0]
         edges, below = np.arange(len(counts) + 1) - 0.5, np.zeros(len(counts))
         for strip, (name, groups) in zip(strips, stripes.items()):
-            shades, _ = _category_colors(groups)
-            if stripe_stages is not None:
+            own = (stripe_colors or {}).get(name)
+            shades = own or _category_colors(groups)[0]
+            if stripe_stages is not None and not own:
                 shades = {group: shades[group] for group in stripe_stages if group in shades}
             strip.bar(edges[:-1], 1, width=1.05, align="edge", linewidth=0,
                       color=groups.reindex(counts.index).map(shades).fillna(PALE_GREY).tolist())
@@ -394,7 +397,7 @@ def _network(ax, rules, colors, node, line, strongest, shown=None, types=(), ord
     """One FOV's rules on a circle of cell types: centre to neighbour, → attracts, ⊣ avoids, thicker for a
     stronger |log2 lift| (never thinner than WEAKEST). A rule of a type with itself is a small loop. The
     types of its rules sit evenly around the circle, and `types` without a rule in the gaps between them,
-    LONE the size. With `shown`, (centre, neighbour, kind) of some rules, the others are faded behind them. With a 'Share'
+    LONE the size. With `shown`, (centre, neighbour, kind) of some rules, the others are grey behind them. With a 'Share'
     column, a line is as thick as its rule's share, `strongest` at 1, instead. `order` : the types around the circle,
     when they are to sit in the same places as in another network."""
     named = set(rules["center"]) | set(rules["neighbor"])
@@ -406,15 +409,15 @@ def _network(ax, rules, colors, node, line, strongest, shown=None, types=(), ord
                 else np.log2(rules["Lift"].clip(lower=2.0 ** -strongest)).abs().clip(WEAKEST, strongest))
     for rule, lw in zip(rules.itertuples(), line * strength):
         color, layer = KIND_COLORS[rule.Kind], EDGE_LAYER[rule.Kind]
-        alpha, layer = (FADED, 0) if shown and (rule.center, rule.neighbor, rule.Kind) not in shown else (1, layer)
+        if shown and (rule.center, rule.neighbor, rule.Kind) not in shown:
+            color, layer = PALE_GREY, 0
         if rule.center == rule.neighbor:
-            ax.add_patch(Circle(1.1 * xy[rule.center], 0.1, fill=False, color=color, lw=lw, alpha=alpha,
-                                zorder=layer))
+            ax.add_patch(Circle(1.1 * xy[rule.center], 0.1, fill=False, color=color, lw=lw, zorder=layer))
         else:
             ax.add_patch(FancyArrowPatch(xy[rule.center], xy[rule.neighbor], arrowstyle=EDGE_HEADS[rule.Kind],
                                          connectionstyle="arc3,rad=0.2", mutation_scale=5 * line,
                                          shrinkA=node ** 0.5, shrinkB=node ** 0.5, color=color, lw=lw,
-                                         alpha=alpha, zorder=layer))
+                                         zorder=layer))
     if order:
         ax.scatter(*np.array([xy[cell] for cell in order]).T, linewidths=0, zorder=3,
                    s=[node if cell in named else LONE * node for cell in order], c=[colors[cell] for cell in order])
@@ -491,8 +494,8 @@ def plot_rule_networks(rules, fovs, cell_colors, width, font_size, cells=None, n
 
 def plot_trend_networks(networks, shown, cell_colors, width, font_size, node=110, name="networks", save=None):
     """The rule network of each group of `networks` side by side, every cell type in the same place in all of them:
-    a line is as thick as the share of the group's testable units with the rule, the rules of `shown` in full
-    colour and the others faded.
+    a line is as thick as the share of the group's testable units with the rule, the rules of `shown` in
+    colour and the others grey.
 
     networks : {group: one row per rule, with 'center', 'neighbor', 'Kind' and 'Share'}.
     shown    : (centre, neighbour, kind) of the rules to stand out.
@@ -566,12 +569,45 @@ def _found_mark(ax, found):
     ring.set_in_layout(False)
 
 
-def plot_rule_examples(cells, examples, width, font_size, dot=10, notes=None, save=None):
-    """One panel per rule, `width` long, titled by the rule in its kind's colour: its example FOVs side by side,
-    each a `_rule_map` under its label, with a ✓ when it has the rule and a ✗ when it does not (`_found_mark`),
-    and the % of its centre cells that are paired below.
+def _rule_title(ax, rule, kind, size):
+    """The name of `rule` on `ax`: its centre and neighbour in their PAIR_COLORS, the arrow in its kind's colour."""
+    ax.axis("off")
+    (center, _), (neighbor, _) = PAIR_COLORS.values()
+    at = dict(xy=(0, 0.5), xycoords="axes fraction", va="center")
+    for text, color in ((cell_name(rule[0]), center), (ARROWS[kind], KIND_COLORS[kind]), (cell_name(rule[1]), neighbor)):
+        piece = ax.annotate(text, **at, color=color, fontsize=size, fontweight="bold")
+        piece.set_in_layout(False)
+        at = dict(xy=(1, 0.5), xycoords=piece, va="center")
 
-    examples : {name: ((centre, neighbour), kind, [(FOV, score, label, has the rule), ...])}, the score as
+
+def _lift_bars(ax, sides, color):
+    """A bar per example of `sides`, from a lift of 1 (chance) to the rule's lift there, on a log axis: in `color`
+    when it has the rule, else grey. A lift under 1/16 is drawn at 1/16."""
+    lifts = np.array([lift for *_, lift in sides], dtype=float)
+    ends, rows = np.log2(np.clip(lifts, 1 / 16, None)), range(len(sides))
+    ax.barh(rows, ends, 0.7, color=[color if found else NO_RULE_FILL for *_, found, _ in sides], lw=0)
+    ax.axvline(0, color=ZERO, lw=1)
+    low, high = min(0, np.floor(ends.min())), max(0, np.ceil(ends.max()))
+    for row, lift, end in zip(rows, lifts, ends):
+        ax.annotate(f"{lift:.2f}", (end, row), xytext=(-4 if end < 0 else 4, 0), textcoords="offset points",
+                    ha="right" if end < 0 else "left", va="center")
+    room = 0.15 * (high - low)
+    ticks = np.arange(low, high + 1)
+    ax.set(xlim=(low - room * (low < 0), high + room * (high > 0)), ylim=(len(sides) - 0.5, -0.5), xlabel="lift")
+    ax.set_xticks(ticks, [f"{2 ** tick:g}" for tick in ticks])
+    ax.set_yticks(rows, [label.split(", ")[-1] for _, _, label, *_ in sides])
+    for name in ax.get_yticklabels():
+        name.set_in_layout(False)
+    ax.tick_params(axis="y", length=0)
+    ax.spines[["left", "top", "right"]].set_visible(False)
+
+
+def plot_rule_examples(cells, examples, width, font_size, dot=10, notes=None, save=None):
+    """One panel per rule, `width` long, under its `_rule_title`: its example FOVs side by side,
+    each a `_rule_map` under its label, with a ✓ when it has the rule and a ✗ when it does not (`_found_mark`),
+    and below them the rule's lift in each (`_lift_bars`).
+
+    examples : {name: ((centre, neighbour), kind, [(FOV, score, label, has the rule, lift), ...])}, the score as
                `rule_examples_helper.rule_scores` gives it.
     dot      : as in `plot_fov_maps`.
     notes    : {name: text} printed above each panel; nothing when None.
@@ -583,20 +619,21 @@ def plot_rule_examples(cells, examples, width, font_size, dot=10, notes=None, sa
         if notes:
             print(notes[name])
         with plt.rc_context(_fonts(font_size) | {"axes.titlesize": font_size, "axes.titleweight": "normal"}):
-            side = width / len(sides)
-            fig, axes = plt.subplots(1, len(sides), layout="constrained", squeeze=False,
-                                     figsize=(width, side + 5 * font_size / 72))
-            for ax, (fov, score, label, found) in zip(axes[0], sides):
+            side, em = width / len(sides), font_size / 72
+            rows = [1.7 * em, side + 1.5 * em, (1.5 * len(sides) + 2.6) * em]
+            fig = plt.figure(layout="constrained", figsize=(width, sum(rows)))
+            grid = fig.add_gridspec(3, len(sides), height_ratios=rows)
+            _rule_title(fig.add_subplot(grid[0, :]), rule, kind, font_size * PANEL_TITLE_FONT / PRINT_FONT)
+            axes = [fig.add_subplot(grid[1, column]) for column in range(len(sides))]
+            named = grid[2, :].subgridspec(1, 2, width_ratios=[7 * em, width - 7 * em])   # the names, then the bars
+            _lift_bars(fig.add_subplot(named[1]), sides, KIND_COLORS[kind])
+            for ax, (fov, score, label, found, _) in zip(axes, sides):
                 shown = cells[cells["fov"].eq(fov)]
                 _rule_map(ax, shown, score, rule, dot * (side / PANEL_INCHES) ** 2)
                 ax.set_title(label, loc="left")
                 _found_mark(ax, found)
-                paired = score[shown["cell type"].eq(rule[0])].gt(0).mean()
-                ax.set_xlabel(f"{paired:.0%} of {cell_name(rule[0])} paired")
-            fig.suptitle(rule_name(rule, kind), x=0.01, ha="left", color=KIND_COLORS[kind],
-                         fontsize=font_size * PANEL_TITLE_FONT / PRINT_FONT)
         if save:
-            _save_parts(fig, axes[0], folder, name, name)
+            _save_parts(fig, axes, folder, name, name)
         plt.show()
 
 
@@ -663,8 +700,8 @@ def plot_rule_trend(title, blocks, font_size, cell=1.8, trend=3.5, names=4.5, co
 
 def plot_rule_shares(title, blocks, width, font_size, most, names=2.2, column_titles=False, titled=True, save=None):
     """One figure: per rule of `blocks` and group, a bar of all its FOVs (with the rule in its kind's colour,
-    testable without it, not testable) with the % of the testable ones that have it, and beside it a dot per
-    biopsy in the same colours, with the same %. Under them, the FOVs of each group.
+    testable without it, not testable) with how many have it / how many are testable, and beside it a dot per
+    biopsy in the same colours, with the same two counts. Under them, the FOVs of each group.
 
     blocks : as `rule_trends_helper.panels_for` gives them; stars after the rules with an 'fdr'.
     width  : of the whole figure, in inches; `names` of it are kept for the group names.
@@ -674,7 +711,7 @@ def plot_rule_shares(title, blocks, width, font_size, most, names=2.2, column_ti
     save   : a folder in summary_downloads, given the figure, named after its title.
     """
     line, em = 1.25 * font_size / 72, font_size / 72
-    share, percent, pitch = 4.6 * em, 3 * em, 0.55 * em
+    share, percent, pitch = 4.8 * em, 3.4 * em, 0.55 * em
     top = 1.4 * titled + 1.8 * column_titles
     groups = blocks[0]["found"].columns
     height = top + sum(len(block["found"]) for block in blocks) * (len(groups) + 1.4) + 4
@@ -689,8 +726,8 @@ def plot_rule_shares(title, blocks, width, font_size, most, names=2.2, column_ti
             shares.text(left, 0.7, title, va="center", fontweight="bold", fontsize=plt.rcParams["axes.titlesize"])
         if column_titles:
             shares.text(0, top - 0.7, "FOVs", va="center", fontweight="bold")
-            shares.text(103, top - 0.9, "% of\ntestable", va="center", linespacing=1)
-            units.text(-0.5, top - 0.7, f"{blocks[0]['coverage_label']} (one dot each)", va="center", fontweight="bold")
+            shares.text(103, top - 0.9, "found /\ntestable", va="center", linespacing=1)
+            units.text(-0.5, top - 0.7, f"{blocks[0]['coverage_label']}, found / testable", va="center", fontweight="bold")
         y = top + 0.5
         for block in blocks:
             color = KIND_COLORS[block["kind"]]
@@ -701,10 +738,11 @@ def plot_rule_shares(title, blocks, width, font_size, most, names=2.2, column_ti
                     y += 1
                     shares.text(-1.5 * em * 100 / bars / 3, y, str(group).lower(), ha="right", va="center")
                     found, tested, every = block["found"].at[rule, group], block["tested"].at[rule, group], block["units"][group]
-                    shares.barh(y, 100, 0.8, color="white", ec=NOT_TESTABLE_EDGE, lw=0.4 * font_size / PRINT_FONT)
-                    shares.barh(y, 100 * tested / every, 0.8, color=NO_RULE_FILL)
-                    shares.barh(y, 100 * found / every, 0.8, color=color)
-                    shares.text(103, y, _percent(found, tested), va="center", color=color)
+                    for count, fill in ((tested, NO_RULE_FILL), (found, color)):
+                        if count:
+                            shares.barh(y, 100 * count / every, 0.8, color=fill, lw=0)
+                    shares.barh(y, 100, 0.8, color="none", ec=NOT_TESTABLE_EDGE, lw=0.4 * font_size / PRINT_FONT, clip_on=False)
+                    shares.text(103, y, f"{found:.0f}/{tested:.0f}", va="center", color=color)
                     found, tested, every = (int(count) for count in (
                         block["coverage_found"].at[rule, group], block["coverage_tested"].at[rule, group],
                         block["coverage_units"][group]))
@@ -712,7 +750,7 @@ def plot_rule_shares(title, blocks, width, font_size, most, names=2.2, column_ti
                     units.scatter(range(every), [y] * every, s=(0.45 * font_size) ** 2, c=fills,
                                   linewidths=0.5 * font_size / PRINT_FONT,
                                   edgecolors=[NOT_TESTABLE_EDGE if fill == "white" else fill for fill in fills])
-                    units.text(every + 0.2, y, _percent(found, tested), va="center", color=color)
+                    units.text(every + 0.2, y, f"{found}/{tested}", va="center", color=color)
                 y += 1.4
         shares.text(left, y, "FOVs: " + ", ".join(f"{blocks[0]['units'][group]} {str(group).lower()}" for group in groups),
                     va="center", color=ZERO)
@@ -724,11 +762,6 @@ def plot_rule_shares(title, blocks, width, font_size, most, names=2.2, column_ti
     if save:
         save_figure(fig, title.replace(" | ", "_").replace(" ", "_"), figure_dir=_FIGURE_DIR / save)
     plt.show()
-
-
-def _percent(found, tested):
-    """`found` as a % of `tested`; a dash when nothing was testable."""
-    return f"{found / tested:.0%}" if tested else "–"
 
 
 def save_shares_key(font_size, ncol=2):
@@ -747,15 +780,16 @@ def save_shares_key(font_size, ncol=2):
     plt.show()
 
 
-def plot_pca(coords, variance, stage, marked, pair, width, font_size, line=None, title=None, pair_color=INK, save=None):
+def plot_pca(coords, variance, stage, marked, pair, width, font_size, line=None, title=None, pair_color=INK, height=None,
+             save=None):
     """FOVs on PC1 and PC2, coloured by their `stage`, a ring in its tag colour around each FOV
     of `marked` ({FOV: colour}), the two FOVs of `pair` outlined, in a box, in `pair_color`; none when empty; a
-    dashed `line` between its two (PC1, PC2) ends; and `title` above.
+    dashed `line` between its two (PC1, PC2) ends; and `title` above; half of `width` wide, and as high when `height` is None.
 
     save : a folder in summary_downloads, emptied of its PDFs, then given the PCA.
     """
     with plt.rc_context(_fonts(font_size)):
-        fig, ax = plt.subplots(layout="constrained", figsize=(width / 2, width / 2))
+        fig, ax = plt.subplots(layout="constrained", figsize=(width / 2, height or width / 2))
         _pca(ax, coords, variance, stage, marked, pair, line, pair_color)
         ax.set_title(title)
     if save:
@@ -782,15 +816,17 @@ def plot_pca_pair(pcas, stage, width, font_size, marked={}, pair=(), line=None, 
 
 
 def patient_colors(coords, stage):
-    """{patient: colour}: the patients of each `stage` in shades of its PCA colour, stage by stage."""
-    colors, order = _category_colors(coords[stage])
-    shades = {}
-    for group in order:
-        patients = sorted(coords.loc[coords[stage].eq(group), "PatientID"].unique())
-        for patient, light in zip(patients, np.linspace(0.6, -0.5, len(patients))):
-            base = np.array(to_rgb(colors[group]))
-            shades[patient] = to_hex(base + (1 - base) * light if light > 0 else base * (1 + light))
-    return shades
+    """{patient: colour}: the patients of each `stage` in its PATIENT_COLORS, stage by stage."""
+    _, order = _category_colors(coords[stage])
+    return {patient: color for group in order for patient, color in
+            zip(sorted(coords.loc[coords[stage].eq(group), "PatientID"].unique()), PATIENT_COLORS[group], strict=True)}
+
+
+def many_colors(names):
+    """{name: colour} for more `names` than can be told apart in a key: shuffled hues, so neighbours differ."""
+    names = pd.unique(pd.Series(names).dropna())
+    hues = np.random.default_rng(0).permutation(len(names)) / len(names)
+    return {name: to_hex(hsv_to_rgb((hue, 0.45, (0.9, 0.7)[at % 2]))) for at, (name, hue) in enumerate(zip(names, hues))}
 
 
 def plot_small_pcas(pcas, stage, width, font_size, dot=45, save=None):
@@ -877,14 +913,16 @@ def _pca(ax, coords, variance, stage, marked={}, pair=(), line=None, pair_color=
         shown = coords.set_index("FOV").loc[pair]
         ax.scatter(shown["PC1"], shown["PC2"], s=150, c=shown[stage].map(colors).tolist(), edgecolors=pair_color,
                    linewidths=1.5, zorder=3)
-        low, high = at.loc[pair].min().to_numpy(), at.loc[pair].max().to_numpy()
-        pad = 0.035 * np.ptp(at.to_numpy(), axis=0).max()
-        ax.add_patch(Rectangle(low - pad, *(high - low + 2 * pad), fill=False, edgecolor=pair_color, lw=1.5,
-                               ls=(0, (4, 2))))
     if line is not None:
         ax.plot(*np.transpose(line), color=INK, lw=1.5, ls=(0, (4, 2)), zorder=0)
     ax.set(xlabel=f"PC1 ({variance[0]:.0f}%)", ylabel=f"PC2 ({variance[1]:.0f}%)", xticks=[], yticks=[])
     ax.spines[["top", "right"]].set_visible(False)
+    if len(pair):
+        ax.figure.canvas.draw()   # settles the layout, for a box PAIR_PAD around the dots at any size
+        ends, pad = ax.transData.transform(at.loc[pair]), PAIR_PAD * ax.figure.dpi / 72
+        low, high = ax.transData.inverted().transform([ends.min(axis=0) - pad, ends.max(axis=0) + pad])
+        ax.set(xlim=ax.get_xlim(), ylim=ax.get_ylim())
+        ax.add_patch(Rectangle(low, *(high - low), fill=False, edgecolor=pair_color, lw=1.5, ls=(0, (3, 1.5)), zorder=4))
 
 
 def save_stage_key(stages, font_size, name="stages", other=None):
@@ -902,7 +940,7 @@ def save_group_key(colors, font_size, name, markers={}):
 
 
 def plot_loadings(weights, rules, n, ends, width, font_size, classes=None, kinds=None, share=False, row=1,
-                  save=None):
+                  sides=None, save=None):
     """Per component, side by side (one under the other with `share`), its `n` rules of lowest and `n` of highest weight in `weights` (over
     `rules`), lowest at the bottom with a hairline between the two, each with its lift in the FOVs at either
     end of the component (`draw_lift_ends`) and, with `share`, the % of FOVs it fired in (`draw_fired_share`).
@@ -911,6 +949,7 @@ def plot_loadings(weights, rules, n, ends, width, font_size, classes=None, kinds
     classes : the class per rule, a square beside its name as in `plot_weights`; none when None.
     kinds   : the kind per rule, its name with its arrow; → when None.
     row     : a rule's height, in inches.
+    sides   : {component: what its (low, high) ends stand for}, under their names in the key; none when None.
 
     save : a folder in summary_downloads, emptied of its PDFs, then given the components together
            and each on its own (pc_1, pc_2 …).
@@ -928,7 +967,9 @@ def plot_loadings(weights, rules, n, ends, width, font_size, classes=None, kinds
                  for part in parts]
         for number, (grid, end, shown) in enumerate(zip(grids, ends, picks), 1):
             low, high = ("left", "right") if number == 1 else ("down", "up")
-            draw_lift_ends(grid[0], end.loc[rules[shown]], f"PC{number} {low}", f"PC{number} {high}")
+            stands = (sides or {}).get(f"PC{number}", ("", ""))
+            draw_lift_ends(grid[0], end.loc[rules[shown]],
+                           *(f"PC{number} {at}\n{side}".strip() for at, side in zip((low, high), stands)))
             grid[0].legend(loc="lower right", bbox_to_anchor=(1, 1), ncol=2, frameon=False, borderaxespad=0.3,
                            handletextpad=0.1, columnspacing=1)
             grid[0].set_yticks(range(len(shown)), names[shown])
@@ -1095,41 +1136,50 @@ def plot_permutation(shuffled, real, p, label, run_color, best_color, width, fon
     plt.show()
 
 
-def plot_methods_table(table, width, font_size, ours="Rules (ours)", wrap=12, save=None):
-    """A grid of methods (rows) by questions (columns) from `methods_table_helper.load`: a tick for yes, a pale
-    cross for no, '+FDR' beside a tick whose p-values get an FDR, and the note's number at its top right.
-    The `ours` row sits on a light band, its ticks in WARM.
+def plot_methods_table(table, width, font_size, ours="CellRelate", save=None):
+    """Draw the grouped comparison, keeping text, symbols and footnotes as printed in Markdown."""
+    grid = table.set_index(["section", "method", "question"])["answer"].unstack(sort=False)
+    columns = ["Method", *grid.columns]
+    widths = {"Method": 12, "Arrangement": 7, "≥3 types": 4, "Beyond simpler patterns": 5,
+              "Spatial null": 8, "Test output": 6.5, "Fixed types": 4, "What it adds": 11}
+    edges = np.cumsum([0] + [widths.get(name, 6) for name in columns])
+    centers = (edges[:-1] + edges[1:]) / 2
+    rows = [[name if name == "What it adds" else name.replace(" ", "\n") for name in columns]]
+    sections = set()
+    previous = None
+    for (section, method), answers in grid.iterrows():
+        if section != previous:
+            sections.add(len(rows))
+            rows.append([section])
+            previous = section
+        cells = answers.to_dict()
+        cells["Spatial null"] = textwrap.fill(cells["Spatial null"], 15)
+        cells["Test output"] = cells["Test output"].replace(", ", ",\n")
+        cells["What it adds"] = textwrap.fill(cells["What it adds"], 22)
+        rows.append([method.replace(" (", "\n("), *cells.values()])
 
-    wrap : the longest a column title's line gets, in characters.
-    save : the figure's name, saved in summary_downloads.
-    """
-    methods, questions = table["method"].unique(), table["question"].unique()
-    row = {method: n for n, method in enumerate(methods)}
-    column = {question: n for n, question in enumerate(questions)}
+    heights = [1.12 * max(len(cell.splitlines()) for cell in row) + 0.75 for row in rows]
+    height = sum(heights)
     with plt.rc_context(_fonts(font_size)):
-        fig, ax = plt.subplots(figsize=(width, 0.22 * font_size / PRINT_FONT * (len(methods) + 2)),
-                               layout="constrained")
-        ax.axhspan(row[ours] - 0.5, row[ours] + 0.5, color=BACKDROP, lw=0, zorder=0)
-        line = 2 * plt.rcParams["axes.linewidth"]
-        for _, answer in table.iterrows():
-            x, y = column[answer["question"]], row[answer["method"]]
-            color = WARM if answer["method"] == ours else INK
-            if answer["yes"]:
-                ax.plot(x, y, marker=CHECK, ms=0.9 * font_size, mfc="none", mec=color, mew=line)
+        fig, ax = plt.subplots(figsize=(width, height * font_size / 72))
+        fig.subplots_adjust(left=0, right=1, bottom=0, top=1)
+        ax.set(xlim=(0, edges[-1]), ylim=(height, 0))
+        ax.axis("off")
+        top = 0
+        for i, (row, h) in enumerate(zip(rows, heights)):
+            if i in sections:
+                ax.axhspan(top, top + h, color=GRID, lw=0)
+            elif row[0] == ours:
+                ax.axhspan(top, top + h, color=WARM, alpha=0.08, lw=0)
             else:
-                ax.plot(x, y, marker="x", ms=0.5 * font_size, mec=PALE_GREY, mew=line)
-            if answer["fdr"]:
-                ax.annotate("+FDR", (x, y), xytext=(0.75 * font_size, 0), textcoords="offset points",
-                            va="center", color=color)
-            if answer["note"]:
-                ax.annotate(answer["note"], (x, y), xytext=(0.6 * font_size, 0.2 * font_size),
-                            textcoords="offset points", color=INK)
-        ax.set_xticks(range(len(questions)), [textwrap.fill(question, wrap) for question in questions])
-        ax.set_yticks(range(len(methods)), methods)
-        ax.xaxis.tick_top()
-        ax.tick_params(length=0, colors=INK)
-        ax.set(xlim=(-0.5, len(questions) - 0.5), ylim=(len(methods) - 0.5, -0.5))
-        ax.spines[:].set_visible(False)
+                ax.axhline(top, color=GRID, lw=0.5)
+            for j, cell in enumerate(row):
+                left = j in (0, len(columns) - 1)
+                bold = i == 0 or i in sections or (j == 0 and row[0] == ours)
+                ax.text(edges[j] + 0.25 if left else centers[j], top + h / 2, cell,
+                        ha="left" if left else "center", va="center", color=INK,
+                        weight="bold" if bold else "normal")
+            top += h
     if save:
         save_figure(fig, save, figure_dir=_FIGURE_DIR)
     plt.show()

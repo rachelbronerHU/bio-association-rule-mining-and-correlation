@@ -52,7 +52,7 @@ def load():
     cells, fovs, _, has_rule = rt.load()
     all_rules = rf.with_cells(rf.load(fovs["FOV"]))
     return SimpleNamespace(cells=cells, fovs=fovs, results=rt.all_results(fovs, has_rule), has_rule=has_rule,
-                           all_rules=all_rules, passed=rf.passed(all_rules),
+                           all_rules=all_rules, passed=rf.passed(all_rules), fields=rm.Fields(cells),
                            counts=pd.crosstab(cells["fov"], cells["cell type"].astype(str)))
 
 
@@ -80,8 +80,10 @@ def picked_row(data, kind, name, rule, group, found, fov):
 
 
 def example(data, fov, rule, label, found):
-    """(FOV, its cells' `rule_scores`, its label, whether it has the rule), as `fv.plot_rule_examples` takes it."""
-    return fov, rule_scores(data.cells[data.cells["fov"].eq(fov)], rule), label, bool(found)
+    """(FOV, its cells' `rule_scores`, its label, whether it has the rule, the rule's lift there), as
+    `fv.plot_rule_examples` takes it."""
+    lift = data.fields.lift([tr.item_of(rule[0], tr.CENTER)], [tr.item_of(rule[1], tr.NEIGHBOR)], fov)
+    return fov, rule_scores(data.cells[data.cells["fov"].eq(fov)], rule), label, bool(found), lift
 
 
 def mined(data, rule, fov=None):
@@ -104,12 +106,13 @@ def metrics(data, fov, rule, columns):
                                    else "not mined in this FOV")
 
 
-def pick_examples(data, organ, trend, stable, only_400):
+def pick_examples(data, organ, trend, stable, only_400, by_hand=None):
     """For each changing rule of the organ by `trend` (each stable one with `stable`), as in the rule
     trends at `rt.LEVEL`, the first `rt.MAX_RULES` per kind, two FOVs from the trend's first and last groups, first group first as in the heatmap, each
     picked by `pick_fov`: for a changing rule, the FOV with it from the end where it is more common and
     the FOV without it from the other, among the `unmined` when any is; for a stable rule, a FOV with it
-    from each end; only 400 um FOVs with `only_400`. Each scored by `rule_scores`.
+    from each end; only 400 um FOVs with `only_400`. `by_hand`, {(rule, group): FOV}, names the FOV instead, which
+    must have the rule, or be testable without it, as the picked one would. Each scored by `rule_scores`.
 
     Returns a table of the picks, {name: (rule, kind, [(FOV, score, its organ and group), ...])}
     per rule.
@@ -129,7 +132,11 @@ def pick_examples(data, organ, trend, stable, only_400):
             more, sides = share.loc[name].idxmax(), []
             for group in ends:
                 found = int(stable or group == more)
-                fov = pick_side(data, has, rule, kind, groups.index[groups.eq(group)], found)
+                fov = (by_hand or {}).get((name, group))
+                if fov is None:
+                    fov = pick_side(data, has, rule, kind, groups.index[groups.eq(group)], found)
+                elif groups.get(fov) != group or has[fov] != found:
+                    raise ValueError(f"{fov} is not a {group} FOV {'with' if found else 'testable without'} {name}")
                 picks.append(picked_row(data, kind, name, rule, group, found, fov))
                 if fov:
                     sides.append(example(data, fov, rule, f"{organ}, {group}".lower(), found))

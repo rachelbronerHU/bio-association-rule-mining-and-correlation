@@ -33,7 +33,7 @@ def run_path(run):
 RESULT_CSV_PATH = run_path(RESULT_RUN)
 
 # The CosMx IBD run, for the figures that compare against it.
-IBD_RESULT_RUN = 'full_run/IBD_CosMx_binary_KNN_R_3_items_fixed_Epithelial'
+IBD_RESULT_RUN = 'full_run/IBD_CosMx_binary_KNN_R_3_items_fixed_Epithelial' # /IBD_CosMx_binary_KNN_R_3_items_fixed_Epithelial_coarse_fib'
 IBD_RESULT_CSV_PATH = run_path(IBD_RESULT_RUN)
 
 

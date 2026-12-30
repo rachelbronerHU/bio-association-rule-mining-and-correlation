@@ -5,8 +5,6 @@ from pathlib import Path
 import pandas as pd
 
 TABLE = Path(__file__).resolve().parents[1] / "comparison" / "methods_table.md"
-LEFT_OUT = ["What it adds"]
-NOTE_MARKS = str.maketrans("¹²³⁴⁵⁶⁷⁸⁹", "123456789")
 
 
 def _plain(text):
@@ -19,19 +17,20 @@ def _cells(line):
 
 
 def load(path=TABLE):
-    """One row per method and question: 'method', 'question', 'yes', 'fdr' (an FDR is added) and 'note'
-    (the note's number, or '')."""
+    """One row per method and question, preserving section names and the printed answers."""
     lines = [line for line in Path(path).read_text(encoding="utf-8").splitlines() if line.startswith("|")]
     header, rows = _cells(lines[0]), [_cells(line) for line in lines[2:]]
-    table = pd.DataFrame(rows, columns=header).set_index("Method").drop(columns=LEFT_OUT)
-    long = table.rename(columns=lambda name: name.rstrip("?")).stack().rename("answer").reset_index()
-    long.columns = ["method", "question", "answer"]
-    return long.assign(yes=long["answer"].str.startswith("✓"),
-                       fdr=long["answer"].str.contains("FDR"),
-                       note=long["answer"].str.translate(NOTE_MARKS).str.extract(r"(\d)$", expand=False).fillna(""))
+    records = []
+    for method, *answers in rows:
+        if not any(answers):
+            section = method
+        else:
+            records.extend((section, method, question, answer)
+                           for question, answer in zip(header[1:], answers, strict=True))
+    return pd.DataFrame(records, columns=["section", "method", "question", "answer"])
 
 
 def notes(path=TABLE):
     """The numbered notes under the table, as {number: text}."""
     text = Path(path).read_text(encoding="utf-8")
-    return dict(re.findall(r"^(\d)\. (.+)$", text, flags=re.MULTILINE))
+    return dict(re.findall(r"^(\d)\. (.+)$", _plain(text), flags=re.MULTILINE))

@@ -613,7 +613,7 @@ PCA_STAGE_COLORS = {
     "Severe": "#8B1E2D",        # dark red
     "Healthy control": "#4FB477",
     "Ulcerative colitis": "#E07B39",
-    "Crohn's disease": "#8B1E2D",
+    "Crohn's disease": "#C2407E",
 }
 PCA_STAGE_ORDER = ["Control_S", "Control", "Mild", "Severe",
                    "Healthy control", "Ulcerative colitis", "Crohn's disease"]

@@ -110,11 +110,13 @@ def changed(result, level):
     return result["p"][result["fdr"].le(MAX_FDR)].sort_values().index
 
 
-def stable(result, level):
-    """Every rule found in STABLE_SHARE of the testable units of every group, each group with
-    MIN_TESTABLE of them, whose share moves at most MAX_SPREAD across the groups; least first."""
+def stable(result, level, *, min_testable=None):
+    """Rules meeting STABLE_SHARE in every group with spread at most MAX_SPREAD, smallest first.
+    Each group needs min_testable units, defaulting to MIN_TESTABLE[level]."""
+    if min_testable is None:
+        min_testable = MIN_TESTABLE[level]
     share = result["found"] / result["tested"]
-    common = share.ge(STABLE_SHARE).all(axis=1) & result["tested"].ge(MIN_TESTABLE[level]).all(axis=1)
+    common = share.ge(STABLE_SHARE).all(axis=1) & result["tested"].ge(min_testable).all(axis=1)
     spread = (share.max(axis=1) - share.min(axis=1))[common]
     return spread[spread.le(MAX_SPREAD)].sort_values().index
 
